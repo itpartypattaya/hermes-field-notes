@@ -36,7 +36,7 @@ import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 SCHEMA_VERSION = 1
 SKILL_DIR = Path(__file__).resolve().parents[1]
 ASSETS = SKILL_DIR / "assets"
@@ -1206,8 +1206,10 @@ def _compare(repo, base, head):
         raise
 
 
-def upstream_info(ctx, state, core, allow_network=True):
-    """Cached upstream info (refreshed every upstream.check_hours) and alert events."""
+def upstream_info(ctx, state, core, allow_network=True, refresh=False):
+    """Cached upstream info (refreshed every upstream.check_hours) and alert events.
+
+    `refresh` asks GitHub now, whatever the cache age — for an explicit "update the dashboard"."""
     up = ctx.cfg.get("upstream") or {}
     if not up.get("check", True) or os.environ.get("FIELDNOTES_OFFLINE"):
         return {"enabled": False}, []
@@ -1216,7 +1218,7 @@ def upstream_info(ctx, state, core, allow_network=True):
     hours = float(up.get("check_hours") or 12)
     fetched = parse_ts(cache.get("fetched_at"))
     fresh = fetched and (now - fetched).total_seconds() < hours * 3600 \
-        and cache.get("identity") == core.get("identity")
+        and cache.get("identity") == core.get("identity") and not refresh
     events = []
     if not fresh and allow_network and not ctx.read_only:
         previous_tag = ((cache.get("info") or {}).get("latest") or {}).get("tag")
@@ -2250,7 +2252,12 @@ def cmd_dashboard(ctx, args):
         if not ctx.read_only and args.publish:
             record_core(state, core, now_utc(), ctx.hermes_root)
         cached = state.get("upstream")
-        upstream, _ = upstream_info(ctx, state, core)
+        upstream, up_events = upstream_info(ctx, state, core, refresh=args.refresh)
+        # A release found here moves the cached tag, so the next tick would not see it as new:
+        # report it now instead of dropping it.
+        lines = format_events(ctx, state, up_events)
+        if args.refresh and upstream.get("error"):
+            lines.append(f"⚠️ upstream refresh failed — {upstream['error']}; showing the last good answer")
         report = build_report(ctx, state, notes, core, results, drift, items, upstream)
         fmt = "telegram" if args.publish else args.format
         text, digest = render(ctx, report, fmt)
@@ -2258,10 +2265,12 @@ def cmd_dashboard(ctx, args):
             if state.get("upstream") != cached:
                 save_state(ctx, state)  # keep what was fetched: the next view need not ask GitHub again
             print(text)
+            for line in lines:
+                print(line)
             return EXIT_OK
         token, _, _ = dashboard_target(ctx)
         events = publish(ctx, state, text, digest, BotApi(token), lambda: save_state(ctx, state), force=args.force)
-        lines = format_events(ctx, state, events)
+        lines += format_events(ctx, state, events)
         save_state(ctx, state)
     for line in lines:
         print(line)
@@ -2459,6 +2468,8 @@ def build_parser():
     p.add_argument("--format", default="text", choices=("telegram", "md", "text"))
     p.add_argument("--publish", action="store_true")
     p.add_argument("--force", action="store_true", help="edit the message even if nothing changed")
+    p.add_argument("--refresh", action="store_true",
+                   help="ask GitHub for the latest release now, ignoring upstream.check_hours")
     p.set_defaults(fn=cmd_dashboard)
     sub.add_parser("tick", parents=[common], help="cron tick (used by fieldnotes-watch.py)").set_defaults(fn=cmd_tick)
     p = sub.add_parser("issue-draft", parents=[common], help="upstream issue draft from a note (stdout)")

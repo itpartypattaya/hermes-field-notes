@@ -72,6 +72,14 @@ cached in the state; on errors the last good answer stays and the line says so. 
 triggers one alert. `upstream.check: false` stops the GitHub calls (the dashboard still talks to
 Telegram while it is enabled); `--read-only` never calls the network.
 
+`dashboard --refresh` asks GitHub now, whatever the cache age — for an explicit "update the
+dashboard". `--force` does not: it only re-edits the message, so without `--refresh` an edited
+post with a new check time can still show an old release. Never clear the state by hand for
+this: the state also keeps the dashboard message id, and losing it creates a duplicate post.
+A new release found by a dashboard run is printed as the same `🆕` line the tick would send —
+the run moves the cached tag, so the tick would not see it as new. A failed refresh prints
+`⚠️ upstream refresh failed` and the dashboard keeps the last good answer.
+
 ## Behaviour
 
 - Sent once, then pinned; the message id is stored at once, so a later failure never causes a

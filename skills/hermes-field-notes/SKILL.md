@@ -1,7 +1,7 @@
 ---
 name: hermes-field-notes
 description: "Record Hermes bugs and pitfalls; check local core patches."
-version: 1.3.0
+version: 1.3.1
 author: "Anton Vaskov (itpartypattaya), https://t.me/passone"
 license: MIT
 compatibility: Hermes Agent >= 0.21 (scripts checked against 0.23.3, pitfalls against 0.22.0)
@@ -53,6 +53,7 @@ scripts — it records, verifies and reminds.
 | `drift` | core changes (git) and whether patch notes cover them |
 | `doctor` | core identity + patches + drift + notes to re-verify, one verdict line |
 | `dashboard [--format md\|text]` · `dashboard --publish` | render · send/edit the pinned message |
+| `dashboard --publish --refresh` | the same, after asking GitHub for the latest release now |
 | `issue-draft <id>` | upstream issue draft from a note (stdout, never posted) |
 | `migrate --from <dir> [--apply]` | import older field-notes formats (dry run by default) |
 
@@ -97,6 +98,9 @@ Exit codes: 0 fine · 1 errors (usage too) · 2 a patch is MISSING (wins over UN
 6. **Bugfix patches belong upstream.** On request, `issue-draft <id>`; review the masked text with
    the user. Publishing is the user's action, never yours.
 7. **After any write:** `index`, then `lint`, then `dashboard --publish` (if enabled).
+   Asked to update the dashboard with current release information: `dashboard --publish --refresh`
+   (`--force` only re-edits the message; the release stays cached up to `check_hours`). Read the
+   returned message back before saying it is updated. A refreshed post is not a Hermes update.
 8. **Promote to a skill** when one class of problem repeats (3+ notes), has a checkable procedure
    and needs activation before anyone knows to search. Set `status: promoted`, keep the note.
 
