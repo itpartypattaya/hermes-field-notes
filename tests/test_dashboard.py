@@ -206,6 +206,36 @@ class UpstreamTest(HomeCase):
         self.assertEqual(self.calls, [])
         self.assertIsNone(info.get("latest"))
 
+    def test_dashboard_refresh_bypasses_cache_and_keeps_release_alert(self):
+        """«Update the dashboard with the current release» must really ask GitHub: `--force`
+        only re-edits the message, and the cached release can be up to check_hours old. A new
+        release found this way is reported, not swallowed — otherwise the next tick sees the
+        same tag as the cache and never alerts."""
+        self.write_note("2026-09-01-sample")
+        self.run_cli("dashboard")
+        calls = len(self.calls)
+        self.releases.insert(0, {"tag_name": "v2026.10.6", "name": "Hermes Agent v0.22.0 (v2026.10.6)",
+                                 "prerelease": False, "published_at": "2026-10-06T00:00:00Z"})
+        _, out, _ = self.run_cli("dashboard")
+        self.assertEqual(len(self.calls), calls)                      # plain view stays cached
+        self.assertNotIn("0.22.0", out)
+        code, out, _ = self.run_cli("dashboard", "--refresh")
+        self.assertEqual(code, 0)
+        self.assertGreater(len(self.calls), calls)
+        self.assertIn("0.22.0", out)
+        self.assertIn("🆕 Hermes 0.22.0 released", out)
+
+    def test_dashboard_refresh_says_when_the_check_failed(self):
+        self.write_note("2026-09-01-sample")
+        self.run_cli("dashboard")
+
+        def boom(path, timeout=15):
+            raise OSError("no route")
+        fn.GITHUB_GET = boom
+        _, out, _ = self.run_cli("dashboard", "--refresh")
+        self.assertIn("refresh failed", out)
+        self.assertIn("no route", out)
+
     def test_check_disabled(self):
         (self.home / "field-notes.json").write_text('{"upstream": {"check": false}}', encoding="utf-8")
         ctx = self.ctx()

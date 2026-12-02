@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 — 2026-12-02
+
+- **`dashboard --refresh`** asks GitHub for the latest release now, ignoring `upstream.check_hours`.
+  Before, "update the dashboard with the current release" had no honest path: `--force` only
+  re-edits the message, and an agent cleared `upstream.fetched_at` in the state file by hand —
+  one wrong edit there loses the dashboard message id and duplicates the post.
+- **A new release found by `dashboard` is reported**, not dropped. The run moves the cached tag,
+  so the next tick saw nothing new and the `🆕` alert never came. A failed `--refresh` says so.
+
 ## 1.3.0 — 2026-11-24
 
 Checked against Hermes v0.23.3: the scripts, `patches check`, `drift`, `doctor`, `lint` and the plugin install
