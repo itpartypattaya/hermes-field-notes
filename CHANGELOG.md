@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.1 — 2026-12-02
+## 1.3.1 — 2026-12-04
 
 - **`dashboard --refresh`** asks GitHub for the latest release now, ignoring `upstream.check_hours`.
   Before, "update the dashboard with the current release" had no honest path: `--force` only
