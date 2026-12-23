@@ -189,6 +189,15 @@ class SecretTest(Case):
                              ("psql password=Tr0ub4dor host=db", "Tr0ub4dor"),
                              ('DB_PASSWORD="two words 1"', "two words 1"),
                              ("password = hunter2", "hunter2"),
+                             ("mysql --password=Tr0ub(4dor -u root", "4dor"),
+                             ("connect(password=SecretStr('hunter2'))", "hunter2"),
+                             ('password="get(pass)"', "get(pass)"),
+                             # a password that looks like a function call
+                             ("password=Tr0ub(4dor)", "Tr0ub"),
+                             ("mysql '--password=Tr0ub(4dor)' -u root", "Tr0ub"),
+                             ("password=horse(battery)", "horse"),
+                             ("password=getpass()hunter2", "hunter2"),
+                             ("password=Tr0ub(4)dor", "dor"),
                              ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
                              ('{"Authorization": "Basic dXNlcjpwYXNz"}', "dXNlcjpwYXNz"),
                              ("//registry.npmjs.org/:_authToken=npm_" + "b" * 36, "npm_" + "b" * 36)):
@@ -198,7 +207,10 @@ class SecretTest(Case):
 
     def test_code_and_placeholders_are_not_secrets(self):
         for text in ('connect(password=os.environ["DB_PASSWORD"])', "password=<your password>", "password=$DB_PASSWORD",
-                     "password=***", "if password == stored:", "password=None", "Authorization: Basic <base64>"):
+                     "password=***", "if password == stored:", "password=None", "Authorization: Basic <base64>",
+                     "sign_in(password=getpass())", "sign_in(password=get_password(user))", "password = vault.read(path, key)",
+                     "password=getpass.getpass('Password: ')", 'password=input("Password: ")', "login({password=getPassword()})",
+                     "password=getpass().strip()", "it was password=getpass(). Then"):
             with self.subTest(text=text):
                 self.assertEqual(fn.mask_secrets(text), text)
                 self.assertEqual(self.lint_errors(text), [])

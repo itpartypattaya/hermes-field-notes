@@ -22,7 +22,8 @@ Fixes from a full review of 1.3.1. The core version was checked on the release t
 
 - A patch note that holds a secret appears on the dashboard and in alerts by its id and a warning only; all other
   texts there are masked. New kinds in the mask and in `lint`: a bot token inside a Bot API URL, `password=…`,
-  `Authorization: Basic …`, `npm_…`. A user name in a path no longer takes the following words with it.
+  `Authorization: Basic …`, `npm_…`. A user name in a path no longer takes the following words with it. A
+  function call (`password=getpass()`) is not a password; a string passed to one (`password=SecretStr("…")`) is.
 - **Config types are checked.** `"enabled": "false"` (a string) used to switch publishing on; now it is an error
   that names the setting, before any request. The same for `pin`, `upstream.check`, numbers and lists.
 - The re-apply command in an alert quotes the path, and is not printed for a name with shell characters.
