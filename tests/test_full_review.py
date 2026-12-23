@@ -377,6 +377,16 @@ class PublishTest(Case):
         code, out, _ = self.publish(FakeApi(editMessageText=kicked), "--force")
         self.assertEqual(code, 1)
 
+    def test_another_bot_answers_for_itself(self):
+        kicked = fn.TelegramError("Forbidden: bot was kicked", 403)
+        self.assertEqual(self.publish(FakeApi())[0], 0)
+        os.environ["TELEGRAM_BOT_TOKEN"] = "987654321:" + "B" * 35
+        code, _, err = self.publish(FakeApi(sendMessage=kicked))          # not the first bot's success
+        self.assertEqual(code, 1)
+        self.assertIn("not published", err)
+        os.environ["TELEGRAM_BOT_TOKEN"] = TOKEN
+        self.assertEqual(self.publish(FakeApi(), "--force")[0], 0)        # nor the second one's failure
+
     def test_no_answer_is_a_failure_too(self):
         lost = fn.TelegramError("network: TimeoutError", uncertain=True)
         self.assertEqual(self.publish(FakeApi(sendMessage=lost))[0], 1)

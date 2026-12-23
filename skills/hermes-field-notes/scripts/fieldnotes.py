@@ -1873,15 +1873,19 @@ def _chat_value(chat):
     return int(chat) if re.match(r"^-?\d+$", chat) else chat
 
 
+def dashboard_key(ctx):
+    """The state entry of the dashboard message: this profile's, of this very bot, in this chat and topic."""
+    token, chat, thread = dashboard_target(ctx)
+    return f"{ctx.home.name}|{(token or '').split(':', 1)[0]}|{chat}|{thread}"
+
+
 def publish(ctx, state, text, content_hash, api, save, force=False):
     """Send / pin / edit the dashboard message. Returns a list of alert events."""
     d = ctx.cfg.get("dashboard") or {}
     token, chat, thread = dashboard_target(ctx)
     if not token or not chat:
         raise FieldNotesError("dashboard needs a bot token and a chat id (see references/dashboard.md)")
-    bot_id = token.split(":", 1)[0]
-    profile = ctx.home.name
-    key = f"{profile}|{bot_id}|{chat}|{thread}"
+    key = dashboard_key(ctx)
     entry = state["dashboard"].setdefault(key, {})
     now = now_utc()
     fresh_h = float(d.get("freshness_hours") or 6)
@@ -2558,7 +2562,7 @@ def cmd_dashboard(ctx, args):
         save_state(ctx, state)
     for line in lines:
         print(line)
-    entry = next((v for k, v in state["dashboard"].items() if k.endswith("|" + "|".join(dashboard_target(ctx)[1:]))), {})
+    entry = state["dashboard"].get(dashboard_key(ctx), {})
     print(f"dashboard: {entry.get('last_action', '?')} · message {entry.get('message_id', '—')} · "
           f"pinned {bool(entry.get('pinned'))}")
     if entry.get("last_action") in ("failed", "unconfirmed"):
