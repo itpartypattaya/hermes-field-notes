@@ -14,11 +14,11 @@ file and function where the mechanism lives.
 ## Skills and plugin packaging
 
 ### Only the first 57 characters of a skill description reach the model
-- **Affects:** skills from `$HERMES_HOME/skills/` and bundled skills, all current versions (limit constant since 0.19.1). Since 0.21.6, skills registered by an enabled plugin (a portable `plugin.json` package or `ctx.register_skill`) are listed with their full description (portable: up to 1024 characters); before 0.21.6 they were missing from the index.
+- **Affects:** skills from `$HERMES_HOME/skills/` and bundled skills, all versions with the default settings (limit constant since 0.19.1). Since 0.21.6, skills registered by an enabled plugin (a portable `plugin.json` package or `ctx.register_skill`) are listed with their full description (portable: up to 1024 characters); before 0.21.6 they were missing from the index.
 - **Symptom:** the skill exists and is enabled, but the agent never picks it; the skills index shows `<first 57 chars>...`.
 - **Mechanism:** `agent/skill_utils.py` `extract_skill_description()` cuts at `SKILL_PROMPT_DESC_LIMIT = 60` (57 + `...`); `agent/prompt_builder.py` builds the system-prompt skills index from that cut. The full text is seen only after `skill_view`.
-- **Workaround:** put the trigger words in the first ~55 characters of `description:`; check with `python3 -c "import re,sys;d=re.search(r'^description:\s*(.*)',open(sys.argv[1]).read(),re.M).group(1);print(d[:57])" SKILL.md`.
-- **Verified:** 0.22.0 (e06df9c), 2026-10-14
+- **Workaround:** put the trigger words in the first ~55 characters of `description:`; since 0.23.6 the limit can be raised with `skills.index_desc_limit` in `config.yaml` (60 by default, up to 1024, costs tokens in every prompt). Check with `python3 -c "import re,sys;d=re.search(r'^description:\s*(.*)',open(sys.argv[1]).read(),re.M).group(1);print(d[:57])" SKILL.md`.
+- **Verified:** 0.22.0 (e06df9c), 2026-10-14; the setting — 1.0.8 (a6a7059), 2026-12-23
 - **Upstream:** not reported (by design)
 
 ### An unquoted colon in SKILL.md frontmatter silently degrades the skill's metadata

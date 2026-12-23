@@ -28,8 +28,11 @@ import fnmatch  # noqa: E402
 import hashlib  # noqa: E402
 import html  # noqa: E402
 import json  # noqa: E402
+import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import time  # noqa: E402
 import urllib.error  # noqa: E402
@@ -64,7 +67,7 @@ DEFAULTS = {
     "drift": {"ignore_globs": ["**/__pycache__/**", "*.pyc", "*.orig", "*.rej", "*.bak", "*.bak-*",
                                "*.pre-*"]},
     "dashboard": {"enabled": False, "chat_id": "", "thread_id": "", "pin": True,
-                  "bot_token_env": "TELEGRAM_BOT_TOKEN", "freshness_hours": 6, "max_patches": 40},
+                  "bot_token_env": "TELEGRAM_BOT_TOKEN", "freshness_hours": 6},
     "alerts": {"repeat_hours": 24},
     "watch": {"timeout_sec": 180},
     "upstream": {"check": True, "repo": "NousResearch/hermes-agent", "branch": "main", "check_hours": 12},
@@ -80,8 +83,16 @@ SECRET_PATTERNS = [
     ("aws key id", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])")),
     ("google api key", re.compile(r"(?<![\w-])AIza[0-9A-Za-z_-]{35}")),
     ("private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("telegram bot token", re.compile(r"(?<![\w-])\d{8,10}:" + _TOK + r"{35}(?!" + _TOK + r")")),
+    # in a Bot API URL the token stands right after "bot": …/bot<id>:<token>/sendMessage
+    ("telegram bot token",
+     re.compile(r"(?:(?<![\w-])|(?<=bot))\d{8,10}(?::|%3[Aa])" + _TOK + r"{35}(?!" + _TOK + r")")),
+    ("npm token", re.compile(r"(?<![\w-])npm_[A-Za-z0-9]{30,}")),
     ("bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
+    ("basic auth", re.compile(r"""(?i)(?P<keep>\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/=_-]{8,}""")),
+    # a placeholder or a variable ($VAR, <…>, ***, None, os.environ…) is not a password
+    ("password", re.compile(r"""(?i)(?P<keep>(?:password|passwd)\s*=(?!=)\s*)"""
+                            r"""(?!["']?(?:[$<*%{.…]|(?:none|null|true|false)\b|os\.|process\.env))"""
+                            r"""(?:"[^"\n]+"|'[^'\n]+'|[^\s"'`&;,|<>)]+)""")),
     ("jwt", re.compile(r"(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
 
@@ -142,6 +153,41 @@ def _merge(base, extra):
     return out
 
 
+def _config_problems(cfg):
+    """Values of a wrong JSON type, each with its path. A string is never read as a switch: "false" is
+    true in Python, and `enabled`, `pin` and `check` decide what leaves this machine."""
+    out = []
+    for section in ("drift", "dashboard", "alerts", "watch", "upstream"):
+        if not isinstance(cfg.get(section), (dict, type(None))):
+            out.append(f"{section} must be an object")
+
+    def got(path):
+        section, key = path.split(".")
+        values = cfg.get(section)
+        return values.get(key, ...) if isinstance(values, dict) else ...
+
+    for path in ("dashboard.enabled", "dashboard.pin", "upstream.check"):
+        if got(path) is not ... and not isinstance(got(path), bool):
+            out.append(f"{path} must be true or false without quotes, not {json.dumps(got(path), ensure_ascii=False)}")
+    for path in ("dashboard.freshness_hours", "alerts.repeat_hours", "watch.timeout_sec", "upstream.check_hours"):
+        value = got(path)
+        if value is ... or value in (None, ""):
+            continue
+        try:
+            if isinstance(value, bool):
+                raise ValueError
+            float(value)
+        except (TypeError, ValueError):
+            out.append(f"{path} must be a number, not {json.dumps(value, ensure_ascii=False)}")
+    thread = got("dashboard.thread_id")
+    if thread is not ... and not re.match(r"^\d*$", "" if thread is None else str(thread).strip()):
+        out.append("dashboard.thread_id must be the number of a forum topic")
+    globs = got("drift.ignore_globs")
+    if globs not in (..., None) and not (isinstance(globs, list) and all(isinstance(g, str) for g in globs)):
+        out.append("drift.ignore_globs must be a list of strings")
+    return out
+
+
 class Context:
     """Resolved paths and settings. Precedence everywhere: CLI > env > config file > default."""
 
@@ -167,6 +213,9 @@ class Context:
                 raise FieldNotesError(f"config is not valid JSON: {self.config_path}: {exc}")
             if not isinstance(file_cfg, dict):
                 raise FieldNotesError(f"config must be a JSON object: {self.config_path}")
+            problems = _config_problems(file_cfg)
+            if problems:
+                raise FieldNotesError(f"config {self.config_path}: {'; '.join(problems)}")
         elif explicit_cfg:
             raise FieldNotesError(f"config not found: {self.config_path}", EXIT_NOTFOUND)
         self.cfg = _merge(DEFAULTS, file_cfg)
@@ -300,6 +349,23 @@ def atomic_write(path, text, mode=None):
     os.replace(tmp, path)
 
 
+def _is_dict(value, **fields):
+    """A dict whose listed fields, when present, have the given type."""
+    return isinstance(value, dict) and all(isinstance(value[k], t) for k, t in fields.items() if k in value)
+
+
+_NONE = type(None)
+_STATE_SHAPES = {
+    "core": lambda v: _is_dict(v, history=list) and all(isinstance(h, dict) for h in v.get("history", [])),
+    "last_check": lambda v: v is None or _is_dict(v, patches=(dict, _NONE), drift_unregistered=(list, _NONE)),
+    "alerts": _is_dict,
+    "dashboard": lambda v: _is_dict(v) and all(isinstance(e, dict) for e in v.values()),
+    "upstream": lambda v: v is None or (_is_dict(v, info=(dict, _NONE))
+                                        and _is_dict(v.get("info") or {}, latest=(dict, _NONE))),
+    "pending": lambda v: v is None or (isinstance(v, list) and all(isinstance(line, str) for line in v)),
+}
+
+
 def load_state(ctx):
     """State dict; a corrupt file is moved aside and a fresh state starts (reported in `_recovered`)."""
     empty = {"schema_version": SCHEMA_VERSION, "core": {"history": []}, "last_check": None,
@@ -319,6 +385,16 @@ def load_state(ctx):
                 pass
         empty["_recovered"] = f"state file was unreadable ({exc}); started a new one"
         return empty
+    broken = [key for key, fits in _STATE_SHAPES.items() if key in data and not fits(data[key])]
+    if broken:  # start only those parts anew: the rest holds the dashboard message id
+        if not ctx.read_only:
+            try:
+                shutil.copyfile(path, path.with_name(path.name + ".corrupt"))
+            except OSError:
+                pass
+        for key in broken:
+            del data[key]
+        data["_recovered"] = f"state file had broken parts ({', '.join(broken)}); started them anew"
     for key, value in empty.items():
         data.setdefault(key, value)
     data["core"].setdefault("history", [])
@@ -344,28 +420,46 @@ _NUMBER_LIKE = re.compile(r"^[-+]?(\d[\d_]*\.?\d*|\.\d+)([eE][-+]?\d+)?$|^0[xXoO
 _YAML_WORDS = {"yes", "no", "on", "off", "true", "false", "null", "y", "n", "~"}
 
 
+def _quoted_end(text, start):
+    """Index just past the quoted span that opens at `start`, or None when it does not close. Inside "…"
+    a backslash escapes the next character, so `"C:\\\\"` closes at the second quote; in '…' a quote is doubled."""
+    quote, i = text[start], start + 1
+    while i < len(text):
+        if text[i] == "\\" and quote == '"':
+            i += 2
+        elif text[i] != quote:
+            i += 1
+        elif quote == "'" and text[i + 1:i + 2] == "'":
+            i += 2
+        else:
+            return i + 1
+    return None
+
+
+def _opens_quote(text, i):
+    """A quote character opens a quoted span at the start of a value or a list element, or after a space
+    when it closes later. Anywhere else it is a letter of the text: `doesn't`, `6" disk`."""
+    if text[i] not in "\"'":
+        return False
+    before = text[:i].rstrip()
+    if not before or (text.lstrip()[:1] == "[" and before[-1] in "[,"):
+        return True
+    return text[i - 1] in " \t" and _quoted_end(text, i) is not None
+
+
 def _strip_comment(raw):
-    """Cut a `#` comment outside quotes. Inside "…" a backslash escapes the next character, so
-    `"C:\\\\"` closes at the second quote; an unclosed quote is an error."""
-    out, quote, escaped = [], None, False
-    for i, ch in enumerate(raw):
-        if quote:
-            out.append(ch)
-            if escaped:
-                escaped = False
-            elif ch == "\\" and quote == '"':
-                escaped = True
-            elif ch == quote:
-                quote = None
-            continue
-        if ch in "\"'":
-            quote = ch
-        elif ch == "#" and (i == 0 or raw[i - 1] in " \t"):
-            break
-        out.append(ch)
-    if quote:
-        raise ValueError("unclosed quote")
-    return "".join(out).strip()
+    """Cut a `#` comment outside quotes; an unclosed quote is an error."""
+    i = 0
+    while i < len(raw):
+        if _opens_quote(raw, i):
+            i = _quoted_end(raw, i)
+            if i is None:
+                raise ValueError("unclosed quote")
+        elif raw[i] == "#" and (i == 0 or raw[i - 1] in " \t"):
+            return raw[:i].strip()
+        else:
+            i += 1
+    return raw.strip()
 
 
 def _unquote(token):
@@ -388,30 +482,18 @@ def _unquote(token):
 
 
 def _split_list(inner):
-    items, buf, quote = [], [], None
-    escaped = False
-    for ch in inner:
-        if quote:
-            buf.append(ch)
-            if escaped:
-                escaped = False
-            elif ch == "\\" and quote == '"':
-                escaped = True
-            elif ch == quote:
-                quote = None
-            continue
-        if ch in "\"'":
-            quote = ch
-            buf.append(ch)
-        elif ch == ",":
-            items.append("".join(buf))
-            buf = []
+    text, items, start, i = "[" + inner, [], 1, 1  # with the bracket an element start is recognised
+    while i < len(text):
+        if _opens_quote(text, i):
+            i = _quoted_end(text, i)
+            if i is None:
+                raise ValueError("unclosed quote in a list")
+        elif text[i] == ",":
+            items.append(text[start:i])
+            start = i = i + 1
         else:
-            buf.append(ch)
-    if quote:
-        raise ValueError("unclosed quote in a list")
-    if "".join(buf).strip():
-        items.append("".join(buf))
+            i += 1
+    items.append(text[start:])
     return [_unquote(i) for i in items if i.strip()]
 
 
@@ -524,6 +606,19 @@ class Note:
         return str(self.get("status") or "active")
 
     @property
+    def tags(self):
+        """The list of tags; `tags: a, b` without brackets works too."""
+        value = self.get("tags") or []
+        return value if isinstance(value, list) else [t.strip() for t in str(value).split(",") if t.strip()]
+
+    @property
+    def secrets(self):
+        """Kinds of secrets the note seems to hold. The field values are searched too: in the file their
+        inner quotes are escaped."""
+        text = "\n".join([self.text, *map(str, self.meta.values())])
+        return [label for label, pattern in SECRET_PATTERNS if pattern.search(text)]
+
+    @property
     def is_patch(self):
         return self.type == "patch"
 
@@ -576,12 +671,35 @@ def _git(root, *argv, timeout=20):
     # --no-optional-locks: never refresh the index, so a status/diff stays read-only.
     try:
         proc = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *argv],
-                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                              stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
     return proc.stdout
+
+
+_RELEASE_TAG = re.compile(r"^v(\d{1,3}\.\d+\.\d+)$")
+# a candidate or canary of a release: rc.4-v0.21.6, canary.20261220T064359Z-v1.0.7, v0.21.5+canary.2026…
+_BUILD_TAG = re.compile(r"^(?:.*-)?v(\d{1,3}\.\d+\.\d+)(?:\+.*)?$")
+# The last release whose pyproject.toml carried its own number. Later trees say 0.0.0, and since 1.0.7 a
+# frozen 1.0.6 whatever the release is.
+_LAST_PYPROJECT_RELEASE = (0, 21, 5)
+
+
+def _newest(tags, pattern):
+    found = [m.group(1) for m in map(pattern.match, tags) if m]
+    return max((v for v in found if not v.startswith("0.0.")), key=version_tuple, default=None)
+
+
+def _version_from_tags(root):
+    """The release of HEAD: its own release tag, else the candidate or canary tag it stands on, else the
+    newest release merged into it. The nearest tag of any kind is no answer: on main it is often a
+    candidate of a release that came later or never."""
+    here = (_git(root, "tag", "--points-at", "HEAD") or "").split()
+    merged = (_git(root, "tag", "--merged", "HEAD", "--list", "v[0-9]*") or "").split()
+    return _newest(here, _RELEASE_TAG) or _newest(here, _BUILD_TAG) or _newest(merged, _RELEASE_TAG)
 
 
 def core_info(ctx):
@@ -595,33 +713,33 @@ def core_info(ctx):
     try:
         text = pyproject.read_text(encoding="utf-8")
         m = _VERSION_RE.search(text)
-        info["version"] = m.group(1) if m else None
+        vt = version_tuple(m.group(1)) if m else None
+        if vt and (0, 0, 0) < vt[:3] <= _LAST_PYPROJECT_RELEASE:
+            info["version"] = m.group(1)
     except OSError:
         text = None
+    stamp = _install_stamp(root)
     head = _git(root, "rev-parse", "HEAD")
     if head and re.match(r"^[0-9a-f]{40}$", head.strip()):
         info.update(is_git=True, identity=head.strip(), identity_source="git", short=head.strip()[:7])
         when = _git(root, "log", "-1", "--format=%cI", "HEAD")
         info["commit_date"] = when.strip()[:10] if when else None
-        desc = _git(root, "describe", "--tags", "--long")
+        desc = _git(root, "describe", "--tags", "--long", "--match", "*v[0-9]*.[0-9]*.[0-9]*")
         if desc:
             desc = desc.strip()
             m = re.match(r"^(.*)-(\d+)-g[0-9a-f]+$", desc)
             if m:
                 info.update(describe=desc, tag=m.group(1), ahead=int(m.group(2)))
+        info["version_from_tag"] = _version_from_tags(root)
+        if stamp and stamp["commit"] == info["identity"]:  # a stamp left from another commit says nothing
+            info["version_from_stamp"] = stamp.get("version")
     else:
-        stamp = _install_stamp(root)
         if stamp:
             info.update(identity=stamp["commit"], identity_source="stamp", short=stamp["commit"][:7],
                         commit_date=stamp.get("commit_date"), version_from_stamp=stamp.get("version"))
         elif text is not None:
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             info.update(identity="pyproject:" + digest[:16], identity_source="pyproject-hash", short=digest[:7])
-    # Version display: a dev build (0.0.0) is named by its tag when there is one.
-    if info["version"] in (None, "0.0.0") and info["tag"]:
-        m = re.search(r"v?(\d+\.\d+(?:\.\d+)?)", info["tag"])
-        if m:
-            info["version_from_tag"] = m.group(1)
     if ctx.core_version:
         info["version_given"] = ctx.core_version
     info["bootstrapped_at"] = _bootstrap_time(ctx.home, info["identity"])
@@ -648,10 +766,9 @@ def _install_stamp(root):
 
 
 def core_version(core):
-    """The release the core is, or None. pyproject says 0.0.0 on every build since 0.21.6."""
-    version = core.get("version")
+    """The release the core is, or None. pyproject.toml counts only up to 0.21.5, see core_info."""
     return (core.get("version_given") or core.get("version_from_tag") or core.get("version_from_stamp")
-            or (version if version != "0.0.0" else None))
+            or core.get("version"))
 
 
 def display_version(core):
@@ -818,7 +935,8 @@ def _read(path):
 
 def check_patch(note, core, root):
     """Static check of one patch note against the core tree. Returns a result dict."""
-    result = {"id": note.id, "short": str(note.get("patch_short") or note.title), "kind": str(note.get("patch_kind")),
+    result = {"id": note.id, "short": note.id if note.secrets else str(note.get("patch_short") or note.title),
+              "kind": str(note.get("patch_kind")),
               "status": "UNKNOWN", "reason": None, "evidence": [], "targets": []}
     try:
         data = json.loads(note.checks_path.read_text(encoding="utf-8-sig"))
@@ -843,7 +961,7 @@ def check_patch(note, core, root):
             result["evidence"].append(f"no edition applies to {version}")
         else:
             result["reason"] = "version_unknown"
-            result["evidence"].append("core release unknown (no git tag, no install-stamp.json): "
+            result["evidence"].append("core release unknown (no release tag, no install-stamp.json): "
                                       "name it with --core-version X.Y.Z")
         return result
     result["targets"] = [t["file"] for t in edition["targets"]]
@@ -909,15 +1027,32 @@ def check_patch(note, core, root):
     return result
 
 
+def _broken_patch_note(note):
+    """Why a note that looks like a patch cannot be read as a live or a retired one; [] when it can."""
+    if not note.is_patch and not note.checks_path.is_file():
+        return []
+    if note.errors or not note.meta:
+        return note.errors or ["note has no frontmatter"]
+    if note.status not in STATUSES:
+        return [f"status '{note.status}' is not one of: {', '.join(STATUSES)}"]
+    if note.is_live and not note.is_patch:
+        return [f"{note.checks_path.name} is there, but the note has type '{note.get('type') or ''}', not 'patch'"]
+    return []
+
+
 def check_patches(ctx, notes, core):
+    """A patch that silently leaves the registry is a patch nobody misses: a note whose type or status is
+    broken is UNKNOWN (bad_note), only an explicitly retired one is left out."""
     results = []
     for note in notes:
         if note.is_patch and note.is_live:
             results.append(check_patch(note, core, ctx.hermes_root))
-        elif (note.errors or not note.meta) and note.checks_path.is_file():
-            results.append({"id": note.id, "short": note.id, "kind": "?", "status": "UNKNOWN",
-                            "reason": "bad_note", "evidence": note.errors or ["note has no frontmatter"],
-                            "targets": []})
+            continue
+        why = _broken_patch_note(note)
+        if why:
+            short = note.id if note.secrets else str(note.get("patch_short") or note.id)
+            results.append({"id": note.id, "short": short, "kind": "?", "status": "UNKNOWN",
+                            "reason": "bad_note", "evidence": why, "targets": []})
     return results
 
 
@@ -939,26 +1074,43 @@ def _ignored(path, globs):
     return any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch(name, g) for g in globs)
 
 
+def _local_base(ctx, core):
+    """(commit that is still Hermes' own, number of commits on top of it). The commits between a release
+    tag and HEAD are upstream's on a build from main, so the base is the common ancestor with
+    origin/<branch>, or a nearer tag. (None, None) when nothing here tells the two apart."""
+    branch = str((ctx.cfg.get("upstream") or {}).get("branch") or "main")
+    if core.get("ahead") == 0:
+        return "HEAD", 0
+    common = _git(ctx.hermes_root, "merge-base", "HEAD", f"refs/remotes/origin/{branch}")
+    count = _git(ctx.hermes_root, "rev-list", "--count", f"{common.strip()}..HEAD") if common else None
+    if not count:
+        return None, None
+    if core.get("tag") and core["ahead"] < int(count):
+        return core["tag"], core["ahead"]
+    return common.strip(), int(count)
+
+
 def compute_drift(ctx, core, results):
     out = {"available": False, "reason": None, "changed": [], "registered": [], "unregistered": [],
-           "untracked": [], "ahead": core.get("ahead"), "tag": core.get("tag")}
+           "untracked": [], "ahead": core.get("ahead"), "tag": core.get("tag"),
+           "local_commits": None}  # None: could not be told from upstream's
     if not core.get("exists"):
         out["reason"] = "core not found"
         return out
     if not core.get("is_git"):
         out["reason"] = "core is not a git checkout"
         return out
-    base = core["tag"] if core.get("ahead") and core.get("tag") else "HEAD"  # local commits count too
-    changed = _git(ctx.hermes_root, "diff", base, "--name-only", "--no-renames")
-    untracked = _git(ctx.hermes_root, "ls-files", "--others", "--exclude-standard")
+    base, out["local_commits"] = _local_base(ctx, core)
+    changed = _git(ctx.hermes_root, "diff", base or "HEAD", "--name-only", "--no-renames", "-z")
+    untracked = _git(ctx.hermes_root, "ls-files", "--others", "--exclude-standard", "-z")
     if changed is None or untracked is None:
         out["reason"] = "git failed"
         return out
     globs = list((ctx.cfg.get("drift") or {}).get("ignore_globs") or [])
     out["available"] = True
-    out["changed"] = [p for p in changed.splitlines() if p and not _ignored(p, globs)]
-    out["untracked"] = [p for p in untracked.splitlines() if p and not _ignored(p, globs)][:200]
-    covered = {t for r in results for t in r.get("targets", [])}
+    out["changed"] = [p for p in changed.split("\0") if p and not _ignored(p, globs)]
+    out["untracked"] = [p for p in untracked.split("\0") if p and not _ignored(p, globs)][:200]
+    covered = {t.replace("\\", "/") for r in results for t in r.get("targets", [])}
     out["registered"] = [p for p in out["changed"] + out["untracked"] if p in covered]
     out["unregistered"] = [p for p in out["changed"] + out["untracked"] if p not in covered]
     return out
@@ -1024,15 +1176,17 @@ def lint(ctx, notes, core=None):
                     problems = [f"not valid JSON: {exc}"]
                 for p in problems:
                     out.append(("error", f"notes/{note.checks_path.name}", p))
+        elif note.is_live and note.checks_path.is_file() and note.type in TYPES:
+            out.append(("error", where, f"{note.checks_path.name} is there, but type is '{note.type}', not 'patch'"))
         ids.setdefault(note.id[11:], []).append(note.id)
         for link in re.findall(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)", note.body):
-            if "://" in link:
+            # absolute paths are not checked: looking at `\\server\share` would be a network request
+            if "://" in link or link.startswith(("~", "/", "\\")) or re.match(r"^[A-Za-z]:", link):
                 continue
             if not (note.path.parent / link).resolve().is_file():
                 out.append(("warn", where, f"broken link: {link}"))
-        for label, pattern in SECRET_PATTERNS:
-            if pattern.search(note.text):
-                out.append(("error", where, f"looks like a secret ({label}) — mask it"))
+        for label in note.secrets:
+            out.append(("error", where, f"looks like a secret ({label}) — mask it"))
         if core and core.get("identity") and note.is_live and m.get("verified_identity"):
             vid = str(m.get("verified_identity"))
             if not core["identity"].startswith(vid) and not str(core.get("short") or "").startswith(vid):
@@ -1092,6 +1246,26 @@ def render_index(notes, current=""):
     return head.rstrip("\n") + "\n\n" + INDEX_MARKER + "\n\n" + "\n".join(table) + "\n"
 
 
+def write_index(ctx, notes):
+    """Regenerate INDEX.md; True when it changed. A file with text the generated table cannot hold
+    (written by hand before this skill, or added below the table) is kept next to it first."""
+    path = ctx.store / "INDEX.md"
+    current = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.is_file() else ""
+    text = render_index(notes, current)
+    if text == current:
+        return False
+    _, marker, below = current.partition(INDEX_MARKER)
+    if current.strip() and (not marker or any(ln.strip() and not ln.startswith("|") for ln in below.split("\n"))):
+        n, keep = 1, ctx.store / "INDEX.old.md"
+        while keep.exists() and keep.read_bytes() != path.read_bytes():
+            n += 1
+            keep = ctx.store / f"INDEX.old-{n}.md"
+        shutil.copyfile(path, keep)
+        print(f"INDEX.md had text that is not part of the generated index — the old file is kept as {keep}")
+    atomic_write(path, text)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # search
 # ---------------------------------------------------------------------------
@@ -1126,23 +1300,66 @@ def _count(text, word):
     return text.count(word)
 
 
+# words that say nothing about the subject of an error text
+_STOP = set("""a an the is are was were be been being am to of in on at by for from with without and or not no nor never
+did do does done it its this that these those my mine our your their his her i we you they he she as if when while after
+before during than then so but into out can cannot could would should will has have had there here how why what which who
+error errors didn't doesn't don't isn't won't can't
+и в во на не что как это этот по из у с со за для при от до после перед мой моя мои моё наш наши к о об но же ли бы был
+была было были то так уже ошибка""".split())
+
+
+def _query_words(terms):
+    """The words of the query without quotes, punctuation and stop words (kept when nothing else is left)."""
+    words = [w.strip("\"'`.,:;!?()[]{}<>«»“”…").lower() for term in terms for w in term.split()]
+    words = list(dict.fromkeys(w for w in words if w))
+    return [w for w in words if w not in _STOP] or words
+
+
+def _stem(word):
+    """`removed` also finds `removes`: the word without an English ending, matched as a substring."""
+    if _is_exact(word) or not re.match(r"^[a-z]+$", word):
+        return word
+    stem = re.sub(r"(?:ing|ed|es|s|e)$", "", word)
+    return stem if len(stem) >= 4 else re.sub(r"(?<=[a-z]{3})(?<!s)s$", "", word)
+
+
+def _known_symptom(text):
+    m = re.search(r"\*\*Symptom:\*\*\s*(.+)", text)
+    return m.group(1) if m else ""
+
+
 def search(notes, terms, limit=10):
-    words = [w.strip().lower() for w in terms if w.strip()]
-    hits = []
-    for note in notes:
-        fields = [(note.title, 3), (note.get("summary"), 2), (" ".join(note.get("tags") or []), 2),
-                  (note.get("area"), 1), (note.body, 1)]
+    """Hits as (rank, kind, item), best first. rank[0]: 2 — the query stands there literally, 1 — every
+    word is there, 0 — only part of them: at least two real words, one of them in the title, summary, tags
+    or symptom, and more than half of the query by weight, where a rare word weighs more. An error text
+    seldom repeats the wording of the note that explains it."""
+    docs = [("note", n, [(n.title, 3), (n.get("summary"), 2), (" ".join(n.tags), 2), (n.get("area"), 1), (n.body, 1)])
+            for n in notes]
+    docs += [("known", (title, text), [(title, 3), (_known_symptom(text), 2), (text, 1)])
+             for title, text in known_pitfalls()]
+    words = _query_words(terms)
+    phrase = " ".join(" ".join(terms).lower().split())
+    found = []
+    for kind, item, fields in docs:
         lows = [(str(text or "").lower(), weight) for text, weight in fields]
-        score = sum(weight * _count(low, w) for low, weight in lows for w in words)
-        if score and all(any(_count(low, w) for low, _ in lows) for w in words):
-            hits.append((score, "note", note))
-    for title, text in known_pitfalls():
-        low_t, low_b = title.lower(), text.lower()
-        if all(_count(low_t, w) or _count(low_b, w) for w in words):
-            score = sum(3 * _count(low_t, w) + _count(low_b, w) for w in words)
-            hits.append((score, "known", (title, text)))
-    hits.sort(key=lambda h: -h[0])
-    return hits[:limit], len(notes), len(known_pitfalls())
+        scores = {w: sum(weight * _count(low, _stem(w)) for low, weight in lows) for w in words}
+        headline = any(weight > 1 and len(w) > 2 and _count(low, _stem(w)) for low, weight in lows for w in words)
+        found.append((kind, item, scores, headline, any(_count(low, phrase) for low, _ in lows)))
+    weight = {}
+    for w in words:
+        having = sum(1 for _, _, scores, *_ in found if scores[w])
+        weight[w] = math.log(1 + len(docs) / having) if having else 1.0
+    hits = []
+    for kind, item, scores, headline, literal in found:
+        matched = [w for w in words if scores[w]]
+        share = sum(weight[w] for w in matched) / (sum(weight.values()) or 1)
+        if len(matched) == len(words) and words:
+            hits.append(((2 if literal else 1, share, sum(scores.values())), kind, item))
+        elif headline and sum(len(w) > 2 for w in matched) >= 2 and share >= 0.55:
+            hits.append(((0, share, sum(scores.values())), kind, item))
+    hits.sort(key=lambda h: h[0], reverse=True)
+    return hits[:limit], len(notes), len(docs) - len(notes)
 
 
 # ---------------------------------------------------------------------------
@@ -1213,7 +1430,10 @@ def upstream_info(ctx, state, core, allow_network=True, refresh=False):
     up = ctx.cfg.get("upstream") or {}
     if not up.get("check", True) or os.environ.get("FIELDNOTES_OFFLINE"):
         return {"enabled": False}, []
+    source = f"{up.get('repo') or 'NousResearch/hermes-agent'}@{up.get('branch') or 'main'}"
     cache = dict(state.get("upstream") or {})
+    if cache.get("source", source) != source:  # an answer about another repository or branch
+        cache = {}
     now = now_utc()
     hours = float(up.get("check_hours") or 12)
     fetched = parse_ts(cache.get("fetched_at"))
@@ -1224,12 +1444,13 @@ def upstream_info(ctx, state, core, allow_network=True, refresh=False):
         previous_tag = ((cache.get("info") or {}).get("latest") or {}).get("tag")
         try:
             info = fetch_upstream(ctx, core)
-            cache = {"fetched_at": iso(now), "identity": core.get("identity"), "info": info, "error": None}
+            cache = {"fetched_at": iso(now), "source": source, "identity": core.get("identity"), "info": info, "error": None}
             new_tag = (info.get("latest") or {}).get("tag")
             if previous_tag and new_tag and new_tag != previous_tag:
                 events.append({"kind": "new_release", "v": info["latest"]["version"], "date": info["latest"]["date"]})
         except Exception as exc:  # noqa: BLE001 — network or API shape; keep the last good answer
             cache["error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
+            cache["source"] = source
             cache["fetched_at"] = iso(now)  # do not hammer the API; retry after check_hours
         state["upstream"] = cache
     info = dict(cache.get("info") or {})
@@ -1260,13 +1481,18 @@ STRINGS = {
         "up_error": "Could not check for updates ({err})",
         "drift": "⚠️ {n} core file(s) edited without a patch note — those edits vanish on the next update",
         "local_commits": "⚠️ {n} local commit(s) on top of the installed version",
+        "commits_unchecked": "Commits after {tag}: {n} — cannot tell yours from Hermes' own, the checkout has no origin/{branch}",
+        "drift_no_git": "Core edits are not checked: the core is not a git checkout",
+        "drift_git_failed": "Core edits are not checked: git failed",
         "patches": "🩹 My patches: {n}", "no_patches": "🩹 No patches — the core is unmodified",
+        "no_patch_notes": "🩹 No patch notes", "patches_unchecked": "🩹 My patches: {n} — not checked, the core was not found",
+        "secret": "⚠️ its note holds something like a secret: text hidden, run fieldnotes lint",
         "g_MISSING": "❌ Lost after an update — {n}, re-apply:", "g_UNKNOWN": "❔ Could not check — {n}:",
         "g_UPSTREAMED": "⬆️ Already fixed in Hermes — {n}, can be retired:", "g_OK": "✅ Working — {n}:",
         "g_N/A": "⏸ Not needed on this version — {n}:",
         "r_partial": "only part of the edit is there", "r_conflict": "both the patch and Hermes' own fix are there",
         "r_target_gone": "the file is gone from the core", "r_version_unknown": "core version unclear",
-        "r_bad_checks": "its check description is broken", "r_unreadable": "file cannot be read",
+        "r_bad_checks": "its check description is broken", "r_bad_note": "its note is broken (fieldnotes lint)", "r_unreadable": "file cannot be read",
         "notes": "📒 Notes: {n}", "n_new": "+{n} this month", "n_stale": "re-check after the update: {n}",
         "n_unc": "unconfirmed: {n}",
         "legend": "✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided",
@@ -1308,13 +1534,18 @@ STRINGS = {
         "up_error": "Проверить обновления не удалось ({err})",
         "drift": "⚠️ Файлов ядра изменено без описания патча: {n} — эти правки пропадут при обновлении",
         "local_commits": "⚠️ Локальных коммитов поверх установленной версии: {n}",
+        "commits_unchecked": "Коммитов после {tag}: {n} — не отличить свои от коммитов Hermes, в копии нет origin/{branch}",
+        "drift_no_git": "Правки ядра не проверяются: ядро — не git-чекаут",
+        "drift_git_failed": "Правки ядра не проверены: сбой git",
         "patches": "🩹 Мои патчи: {n}", "no_patches": "🩹 Своих патчей нет — ядро без правок",
+        "no_patch_notes": "🩹 Описаний патчей нет", "patches_unchecked": "🩹 Мои патчи: {n} — не проверены, ядро не найдено",
+        "secret": "⚠️ в заметке похоже на секрет: текст скрыт, запусти fieldnotes lint",
         "g_MISSING": "❌ Слетели после обновления — {n}, переприменить:", "g_UNKNOWN": "❔ Не удалось проверить — {n}:",
         "g_UPSTREAMED": "⬆️ Уже исправлено в самом Hermes — {n}, можно снять:", "g_OK": "✅ Работают — {n}:",
         "g_N/A": "⏸ Не нужны на этой версии — {n}:",
         "r_partial": "правка на месте лишь частично", "r_conflict": "есть и патч, и исправление Hermes",
         "r_target_gone": "файл исчез из ядра", "r_version_unknown": "не ясна версия ядра",
-        "r_bad_checks": "ошибка в описании проверки", "r_unreadable": "файл не читается",
+        "r_bad_checks": "ошибка в описании проверки", "r_bad_note": "ошибка в самой заметке (fieldnotes lint)", "r_unreadable": "файл не читается",
         "notes": "📒 Заметки: {n}", "n_new": "+{n} за месяц", "n_stale": "перепроверить после обновления: {n}",
         "n_unc": "не подтверждено: {n}",
         "legend": "✅ работает · ❌ слетел после обновления · ⬆️ исправлено в самом Hermes · ❔ проверка не уверена",
@@ -1350,13 +1581,14 @@ def build_report(ctx, state, notes, core, results, drift, lint_items, upstream=N
     now = now_utc()
     today = ctx.today()
     live = [n for n in notes if n.is_live]
-    patch_notes = {n.id: n for n in notes if n.is_patch}
+    by_id = {n.id: n for n in notes}
     rows = []
     for r in results:
-        note = patch_notes.get(r["id"])
-        rows.append({"id": r["id"], "status": r["status"], "reason": r.get("reason"),
-                     "label": str((note.get("patch_what") if note else "") or r["short"]),
-                     "upstream": str(note.get("upstream") or "") if note else ""})
+        note = by_id[r["id"]]
+        secret = bool(note.secrets)  # then nothing but the id leaves this machine
+        rows.append({"id": r["id"], "status": r["status"], "reason": r.get("reason"), "secret": secret,
+                     "label": str((not secret and note.get("patch_what")) or r["short"]),
+                     "upstream": "" if secret else str(note.get("upstream") or "")})
     rows.sort(key=lambda r: (STATUS_ORDER.get(r["status"], 9), r["label"].lower()))
     counts = {k: sum(1 for r in rows if r["status"] == k) for k in STATUS_ICON}
     stale = 0
@@ -1390,8 +1622,10 @@ def build_report(ctx, state, notes, core, results, drift, lint_items, upstream=N
                  "commit_date": core.get("commit_date"), "tag": core.get("tag"), "ahead": core.get("ahead") or 0,
                  "installed_at": iso(upd) if upd else None, "installed_source": upd_src},
         "upstream": upstream or {"enabled": False},
-        "drift": {"available": drift.get("available"), "unregistered": unregistered},
-        "patches": {"total": len(rows), "counts": counts, "rows": rows},
+        "drift": {"available": drift.get("available"), "reason": drift.get("reason"), "unregistered": unregistered,
+                  "local_commits": drift.get("local_commits")},
+        "patches": {"total": len(rows), "counts": counts, "rows": rows,
+                    "unchecked": 0 if core.get("exists") else sum(1 for n in live if n.is_patch)},
         "notes": {"total": len(notes),
                   "new_30d": sum(1 for n in notes if n.date() and (today - n.date()).days <= 30),
                   "stale": stale,
@@ -1446,7 +1680,7 @@ def render(ctx, report, fmt="telegram"):
     """(text, content_hash). The hash leaves out the 'checked at' footer."""
     s = STRINGS[ctx.lang]
     tg = fmt == "telegram"
-    esc = (lambda t: html.escape(str(t), quote=False)) if tg else (lambda t: str(t))
+    esc = (lambda t: html.escape(mask_secrets(t), quote=False)) if tg else mask_secrets
     if tg:
         bold = lambda t: f"<b>{t}</b>"  # noqa: E731
     elif fmt == "md":
@@ -1509,8 +1743,15 @@ def render(ctx, report, fmt="telegram"):
                 lines.append(esc(s["up_error"].format(err=up["error"][:60])))
         if report["drift"].get("unregistered"):
             lines.append(esc(s["drift"].format(n=report["drift"]["unregistered"])))
-        if core.get("ahead"):
-            lines.append(esc(s["local_commits"].format(n=core["ahead"])))
+        drift = report["drift"]
+        if not drift.get("available"):
+            lines.append(esc(s["drift_git_failed" if drift.get("reason") == "git failed" else "drift_no_git"]))
+        elif drift.get("local_commits"):
+            lines.append(esc(s["local_commits"].format(n=drift["local_commits"])))
+        elif drift.get("local_commits") is None:
+            branch = (ctx.cfg.get("upstream") or {}).get("branch") or "main"
+            lines.append(esc(s["commits_unchecked"].format(n=core["ahead"] if core.get("tag") else "?",
+                                                           tag=core.get("tag") or "?", branch=branch)))
     else:
         lines.append(esc(s["w_core"]))
     sections = [first, "\n".join(lines)]
@@ -1524,12 +1765,12 @@ def render(ctx, report, fmt="telegram"):
                 continue
             items = []
             for r in group:
-                item = "• " + esc(r["label"])
+                item = "• " + esc(r["label"]) + (" — " + esc(s["secret"]) if r["secret"] else "")
                 if r.get("reason"):
                     item += " — " + esc(s.get("r_" + r["reason"], r["reason"]))
                 ref = _issue_ref(r.get("upstream"))
                 if ref:
-                    item += (f' <a href="{html.escape(r["upstream"])}">{esc(ref)}</a>'
+                    item += (f' <a href="{html.escape(mask_secrets(r["upstream"]))}">{esc(ref)}</a>'
                              if tg and r["upstream"].startswith("http") else f" {esc(ref)}")
                 items.append(item)
             block.append(esc(s["g_" + status].format(n=len(group))))
@@ -1538,8 +1779,12 @@ def render(ctx, report, fmt="telegram"):
             else:
                 block.extend(items)
         sections.append("\n".join(block))
+    elif pt["unchecked"]:
+        sections.append(bold(esc(s["patches_unchecked"].format(n=pt["unchecked"]))))
     else:
-        sections.append(bold(esc(s["no_patches"])))
+        clean = (report["drift"].get("available") and not report["drift"]["unregistered"]
+                 and report["drift"].get("local_commits") == 0)
+        sections.append(bold(esc(s["no_patches" if clean else "no_patch_notes"])))
 
     # 4. notes, one line
     parts = [s["n_new"].format(n=nt["new_30d"])]
@@ -1653,6 +1898,7 @@ def publish(ctx, state, text, content_hash, api, save, force=False):
     if not entry.get("message_id") and entry.get("send_uncertain_at") and not force:
         # A send without an answer may have reached the chat. Never resend on our own:
         # one alert, then the owner checks the chat and runs `dashboard --publish --force`.
+        entry["last_action"] = "unconfirmed"
         events.append({"kind": "send_uncertain", "throttle": f"uncertain:{key}"})
         return events
 
@@ -1673,6 +1919,7 @@ def publish(ctx, state, text, content_hash, api, save, force=False):
     def fail(exc):
         entry["failures"] = int(entry.get("failures") or 0) + 1
         entry["last_error"] = exc.description
+        entry["last_action"] = "failed"
         entry.setdefault("failing_since", iso(now))
         save()
         events.append({"kind": "bot_failing", "err": exc.description, "throttle": f"bot:{key}"})
@@ -1682,14 +1929,22 @@ def publish(ctx, state, text, content_hash, api, save, force=False):
                    "link_preview_options": {"is_disabled": True}}
         if thread:
             payload["message_thread_id"] = int(thread)
+        # Marked before the request: a run killed while it waits leaves the mark, not a second message.
+        earlier = entry.get("send_uncertain_at")
+        entry["send_uncertain_at"] = iso(now)
+        save()
         try:
             result = attempt("sendMessage", payload, retry_5xx=False)
         except TelegramError as exc:
             if exc.uncertain or (exc.code or 0) >= 500:
-                entry["send_uncertain_at"] = iso(now)
+                entry["last_action"] = "unconfirmed"
                 save()
                 events.append({"kind": "send_uncertain", "throttle": f"uncertain:{key}"})
-            else:
+            else:  # Telegram refused this one; an earlier unanswered send stays in doubt
+                if earlier:
+                    entry["send_uncertain_at"] = earlier
+                else:
+                    del entry["send_uncertain_at"]
                 fail(exc)
             return False
         entry.update(message_id=result["message_id"], pinned=False, content_hash=content_hash,
@@ -1716,7 +1971,7 @@ def publish(ctx, state, text, content_hash, api, save, force=False):
             if "not modified" in desc:
                 entry.update(content_hash=content_hash, published_at=iso(now), failures=0)
                 save()
-            elif "not found" in desc or "message_id_invalid" in desc:
+            elif "message to edit not found" in desc or "message_id_invalid" in desc:
                 entry.pop("message_id", None)
                 entry["pinned"] = False
                 save()
@@ -1763,9 +2018,9 @@ def diff_events(state, core, results, drift, notes):
         old = prev_status.get(r["id"])
         new = r["status"]
         if new in ("MISSING", "UNKNOWN", "UPSTREAMED") and old != new:
-            note = by_id.get(r["id"])
+            note = by_id[r["id"]]
             events.append({"kind": f"patch_{new}", "p": r["short"], "reason": r.get("reason") or "",
-                           "cmd": str(note.get("patch_script") or "") if note else ""})
+                           "cmd": "" if note.secrets else str(note.get("patch_script") or "")})
         elif new == "OK" and old in ("MISSING", "UNKNOWN", "UPSTREAMED"):
             events.append({"kind": "patch_back", "p": r["short"]})
     prev_unreg = set(last.get("drift_unregistered") or [])
@@ -1779,6 +2034,17 @@ def diff_events(state, core, results, drift, notes):
                            "patches": {r["id"]: r["status"] for r in results},
                            "drift_unregistered": sorted(unreg)}
     return events
+
+
+def patch_command(script):
+    """The re-apply command to copy, or None for a name that does not belong in a shell line: the text
+    comes from a note, and a note may have been imported."""
+    if script.startswith("-") or not re.match(r"^[\w ./\\:~()+,@=-]+\Z", script):
+        return None
+    path = os.path.expanduser(script)
+    if os.name != "nt":
+        return f"python3 {shlex.quote(path)}"
+    return f"python {path}" if re.match(r"^[\w./\\:-]+\Z", path) else f'python "{path}"'
 
 
 def format_events(ctx, state, events):
@@ -1797,13 +2063,13 @@ def format_events(ctx, state, events):
         template = s.get("a_" + ev["kind"])
         if not template:
             continue
-        values = {k: v for k, v in ev.items() if k != "kind"}
+        values = {k: mask_secrets(v) for k, v in ev.items() if k != "kind"}
         if ev["kind"] == "patch_MISSING":
             script = ev.get("cmd")
             base = str(ctx.cfg.get("patch_scripts_base") or "")
             if script and base and not os.path.isabs(script):
                 script = str(Path(base) / script)
-            values["cmd"] = f"python3 {script}" if script else s["cmd_none"]
+            values["cmd"] = mask_secrets((script and patch_command(script)) or s["cmd_none"])
         try:
             lines.append(template.format(**values))
         except (KeyError, IndexError):
@@ -1815,15 +2081,22 @@ def format_events(ctx, state, events):
 # issue draft and migration
 # ---------------------------------------------------------------------------
 
-# a user name in a path: without spaces — up to the separator; with spaces — only when a separator
-# follows ("C:\Users\First Last\x"), otherwise the word after the space is ordinary text
-_USER = r"""(?:[^\\/\s"'`<>|]+(?: [^\\/\s"'`<>|]+)+(?=[\\/])|[^\\/\s"'`<>|]+)"""
+# a user name in a path: without spaces — up to the separator; with spaces — one or two more words when the
+# same separator follows at once ("C:\\Users\\First Last\\x"), otherwise the word after the space is ordinary text
+_NAME = r"""[^\\/\s"'`<>|:;,=]+"""
+_LINK_WORD = r"(?:а|и|в|во|на|с|к|о|у|из|не|но|или|для|по|the|a|and|or|in|to|of|is|at|on|from|for|with)"
+
+
+def _user(separator, word=rf"(?!{_LINK_WORD}\s){_NAME}"):
+    return rf"(?:{_NAME}(?: {word}){{1,2}}(?={separator})|{_NAME})"
+
+
 MASKS = [
-    (re.compile(r"/[a-zA-Z]/Users/" + _USER), "~"),                    # Git Bash: /c/Users/<name>
-    (re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+" + _USER, re.IGNORECASE), "~"),
+    (re.compile(r"/[a-zA-Z]/Users/" + _user("/")), "~"),                # Git Bash: /c/Users/<name>
+    (re.compile(r"[A-Za-z]:([\\/])+Users[\\/]+" + _user(r"\1"), re.IGNORECASE), "~"),
     (re.compile(r"\b[A-Za-z]--Users-[^\s/\\]+"), "~"),                  # Claude project slug C--Users-<name>-…
-    (re.compile(r"/home/" + _USER), "~"),
-    (re.compile(r"/Users/" + _USER), "~"),
+    (re.compile(r"/home/" + _user("/", rf"[A-ZА-ЯЁ]{_NAME}")), "~"),     # on Linux a space in a name is rare
+    (re.compile(r"/Users/" + _user("/")), "~"),
     (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "<email>"),
     (re.compile(r"-100\d{6,}"), "<chat_id>"),
@@ -1833,10 +2106,15 @@ MASKS = [
 PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL)
 
 
-def mask(text):
-    text = PEM_BLOCK.sub("<redacted private key>", text)
+def mask_secrets(text):
+    text = PEM_BLOCK.sub("<redacted private key>", str(text))
     for _, pattern in SECRET_PATTERNS:
-        text = pattern.sub("<redacted>", text)
+        text = pattern.sub(lambda m: m.groupdict().get("keep", "") + "<redacted>", text)
+    return text
+
+
+def mask(text):
+    text = mask_secrets(text)
     for pattern, repl in MASKS:
         text = pattern.sub(repl, text)
     return text
@@ -2034,9 +2312,11 @@ def _cmd_new(ctx, args):
     core = core_info(ctx)
     template = ASSETS / ("patch-note-template.md" if args.type == "patch" else "note-template.md")
     text = template.read_text(encoding="utf-8")
-    values = {"id": note_id, "date": today, "title": args.title.replace('"', "'"), "type": args.type,
+    title = " ".join(args.title.split())
+    text = text.replace('"{{title}}"', json.dumps(title, ensure_ascii=False))
+    values = {"id": note_id, "date": today, "type": args.type,
               "area": args.area, "seen_on": display_version(core) if core.get("exists") else "",
-              "identity": core.get("short") or ""}
+              "identity": core.get("short") or "", "title": title}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
     path = ctx.notes_dir / f"{note_id}.md"
@@ -2064,11 +2344,7 @@ def cmd_index(ctx, args):
 
 def _cmd_index(ctx, args):
     notes = load_notes(ctx)
-    path = ctx.store / "INDEX.md"
-    current = path.read_text(encoding="utf-8") if path.is_file() else ""
-    text = render_index(notes, current)
-    if text != current.replace("\r\n", "\n"):
-        atomic_write(path, text)
+    if write_index(ctx, notes):
         print(f"INDEX.md: {len(notes)} notes")
     else:
         print(f"INDEX.md is up to date ({len(notes)} notes)")
@@ -2097,18 +2373,20 @@ def cmd_search(ctx, args):
         out_json([{"source": kind, "path": str(item.path) if kind == "note" else None,
                    "title": item.title if kind == "note" else item[0],
                    "status": item.status if kind == "note" else None,
-                   "summary": str(item.get("summary")) if kind == "note" else item[1][:300]}
-                  for _, kind, item in hits])
+                   "summary": str(item.get("summary")) if kind == "note" else item[1][:300],
+                   "match": "all words" if rank[0] else "partial"}
+                  for rank, kind, item in hits])
         return EXIT_OK
     if not hits:
         print(f"0 matches in {n_notes} notes and {n_known} known pitfalls for: {' '.join(args.terms)}")
         return EXIT_OK
-    for _, kind, item in hits:
+    for rank, kind, item in hits:
+        if not rank[0]:
+            print("partial match, only some of the words:")
         if kind == "note":
             print(f"[{item.status}] {item.path}\n    {item.title}\n    {item.get('summary')}")
         else:
-            symptom = re.search(r"\*\*Symptom:\*\*\s*(.+)", item[1])
-            print(f"[known pitfall] {item[0]}\n    {symptom.group(1) if symptom else ''}\n"
+            print(f"[known pitfall] {item[0]}\n    {_known_symptom(item[1])}\n"
                   f"    see {KNOWN_PITFALLS.name} (skill references)")
     print(f"-- {len(hits)} match(es) in {n_notes} notes and {n_known} known pitfalls")
     return EXIT_OK
@@ -2161,7 +2439,10 @@ def cmd_drift(ctx, args):
         return EXIT_OK
     print(f"changed tracked files: {len(drift['changed'])} · covered by patch notes: {len(drift['registered'])} · "
           f"NOT covered: {len(drift['unregistered'])} · untracked: {len(drift['untracked'])}"
-          + (f" · local commits on top of {drift['tag']}: {drift['ahead']}" if drift.get("ahead") else ""))
+          + (f" · local commits: {drift['local_commits']}" if drift["local_commits"] else ""))
+    if drift["local_commits"] is None:
+        print(f"  commits after {drift['tag'] or 'the last release'} are not checked: without origin/"
+              f"{(ctx.cfg.get('upstream') or {}).get('branch') or 'main'} in the checkout yours and Hermes' own look alike")
     for p in drift["unregistered"]:
         print(f"  ⚠️ {p}")
     for p in drift["registered"]:
@@ -2250,7 +2531,9 @@ def cmd_dashboard(ctx, args):
         state = load_state(ctx)
         notes, core, results, drift, items = collect(ctx, state)
         if not ctx.read_only and args.publish:
-            record_core(state, core, now_utc(), ctx.hermes_root)
+            ev = record_core(state, core, now_utc(), ctx.hermes_root)
+            if ev:  # this run moves the baseline, so the next tick would not see the update: leave it the line
+                state["pending"] = list(state.get("pending") or []) + format_events(ctx, state, [ev])
         cached = state.get("upstream")
         upstream, up_events = upstream_info(ctx, state, core, refresh=args.refresh)
         # A release found here moves the cached tag, so the next tick would not see it as new:
@@ -2270,13 +2553,17 @@ def cmd_dashboard(ctx, args):
             return EXIT_OK
         token, _, _ = dashboard_target(ctx)
         events = publish(ctx, state, text, digest, BotApi(token), lambda: save_state(ctx, state), force=args.force)
-        lines += format_events(ctx, state, events)
+        # shown even when the same failure was reported to the chat within repeat_hours
+        lines += format_events(ctx, {"alerts": {}}, events)
         save_state(ctx, state)
     for line in lines:
         print(line)
     entry = next((v for k, v in state["dashboard"].items() if k.endswith("|" + "|".join(dashboard_target(ctx)[1:]))), {})
     print(f"dashboard: {entry.get('last_action', '?')} · message {entry.get('message_id', '—')} · "
           f"pinned {bool(entry.get('pinned'))}")
+    if entry.get("last_action") in ("failed", "unconfirmed"):
+        print("fieldnotes: the dashboard was not published", file=sys.stderr)
+        return EXIT_ERR
     return EXIT_OK
 
 
@@ -2357,7 +2644,7 @@ def cmd_migrate(ctx, args):
 def _cmd_migrate(ctx, args):
     src = Path(args.source).expanduser()
     notes_src = src / "notes" if (src / "notes").is_dir() else src
-    files = sorted(p for p in notes_src.glob("*.md") if p.name.upper() not in ("INDEX.MD", "README.MD"))
+    files = sorted(p for p in notes_src.glob("*.md") if not p.name.upper().startswith(("INDEX.", "README.")))
     if not files:
         raise FieldNotesError(f"no notes found in {notes_src}", EXIT_NOTFOUND)
     rows = _index_summaries(src / "INDEX.md")
@@ -2368,7 +2655,7 @@ def _cmd_migrate(ctx, args):
     for path in files:
         text, problems = migrate_note(path, rows)
         dest = ctx.notes_dir / path.name
-        written = False
+        migrated = False  # the note at dest is this one, so its checks file belongs there too
         if any(p.startswith("line ") or "frontmatter" in p for p in problems):
             state = "SKIPPED: fix the frontmatter first — migrating would drop lines"
             stats["conflict"] += 1
@@ -2377,12 +2664,12 @@ def _cmd_migrate(ctx, args):
             if apply and text != path.read_text(encoding="utf-8").replace("\r\n", "\n"):
                 atomic_write(dest, text)
                 state = "rewritten in place"
-                written = True
             stats["new"] += 1
         elif dest.is_file():
             current = dest.read_text(encoding="utf-8").replace("\r\n", "\n")
             if current == text:
                 state = "already migrated"
+                migrated = True
                 stats["same"] += 1
             else:
                 state = "CONFLICT: a different note with this name exists — left alone"
@@ -2392,19 +2679,23 @@ def _cmd_migrate(ctx, args):
             stats["new"] += 1
             if apply:
                 atomic_write(dest, text)
-                written = True
+            migrated = True
+        sidecar = path.with_name(path.stem + ".checks.json")
+        if migrated and sidecar.is_file():
+            checks, there = sidecar.read_text(encoding="utf-8"), ctx.notes_dir / sidecar.name
+            if not there.is_file():
+                state += f" · {sidecar.name}: new"
+                if apply:
+                    atomic_write(there, checks)
+            elif there.read_text(encoding="utf-8") != checks:
+                state += f" · CONFLICT: a different {sidecar.name} exists — left alone"
+                stats["conflict"] += 1
         extra = f" · {'; '.join(problems)}" if problems else ""
         print(f"{path.name}: {state}{extra}")
-        for sidecar in path.parent.glob(path.stem + ".checks.json"):
-            if written and not (ctx.notes_dir / sidecar.name).exists():
-                atomic_write(ctx.notes_dir / sidecar.name, sidecar.read_text(encoding="utf-8"))
     print(f"-- {len(files)} notes: {stats['new']} to write · {stats['same']} already there · "
           f"{stats['conflict']} conflicts" + ("" if apply else " · dry run, nothing written (add --apply)"))
     if apply:
-        notes = load_notes(ctx)
-        index = ctx.store / "INDEX.md"
-        current = index.read_text(encoding="utf-8") if index.is_file() else ""
-        atomic_write(index, render_index(notes, current))
+        write_index(ctx, load_notes(ctx))
     return EXIT_ERR if stats["conflict"] else EXIT_OK
 
 

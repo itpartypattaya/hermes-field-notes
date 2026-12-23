@@ -58,7 +58,8 @@ def _home(arg):
 def _fieldnotes(home, *argv):
     return subprocess.run([sys.executable, "-B", str(SKILL_DIR / "scripts" / "fieldnotes.py"), *argv,
                            "--hermes-home", str(home)],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+                          stdin=subprocess.DEVNULL)
 
 
 def check(home, rep):
@@ -69,7 +70,8 @@ def check(home, rep):
     cfg = {}
     if cfg_path.is_file():
         try:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            cfg = loaded if isinstance(loaded, dict) else {}
             unknown = sorted(k for k in cfg if not k.startswith("_") and k not in KNOWN_KEYS)
             if unknown:
                 rep.warn(f"{cfg_path.name}: unknown keys {', '.join(unknown)} (ignored)")
@@ -89,25 +91,14 @@ def check(home, rep):
     proc = _fieldnotes(home, "root")
     store = Path(proc.stdout.strip()) if proc.returncode == 0 else None
     if store is None:
-        rep.bad(f"fieldnotes.py root failed: {(proc.stderr or '').strip()}")
+        rep.bad(f"fieldnotes.py does not start: {(proc.stderr or '').strip()}")  # a wrong value in the config
+        return
     elif not (store / "notes").is_dir():
         rep.bad(f"no notes store at {store} — run install.py")
     else:
         rep.ok(f"notes store {store}")
-    proc = _fieldnotes(home, "doctor", "--read-only", "--json")
-    if proc.returncode in (0, 2, 3):
-        try:
-            data = json.loads(proc.stdout)
-            core = data["report"]["core"]
-            rep.ok(f"dry run: core {core['version']} found={core['exists']}, "
-                   f"{data['report']['patches']['total']} live patches, {data['report']['notes']['total']} notes")
-            if not core["exists"]:
-                rep.warn("Hermes core not found — set hermes_root in field-notes.json")
-        except (ValueError, KeyError) as exc:
-            rep.bad(f"dry run returned unexpected output: {exc}")
-    else:
-        rep.bad(f"dry run failed: {(proc.stderr or proc.stdout).strip()[:300]}")
-    dash = (cfg.get("dashboard") or {}) if isinstance(cfg, dict) else {}
+        _dry_run(home, rep)
+    dash = cfg.get("dashboard") or {}
     if dash.get("enabled"):
         token_env = str(dash.get("bot_token_env") or "TELEGRAM_BOT_TOKEN")
         has_token = bool(os.environ.get(token_env)) or _env_file_has(home, token_env)
@@ -117,6 +108,27 @@ def check(home, rep):
             rep.ok("dashboard: bot token and chat are configured")
         else:
             rep.bad(f"dashboard enabled but {'no ' + token_env if not has_token else 'no chat_id'}")
+
+
+def _dry_run(home, rep):
+    """doctor without writes. Its exit code speaks of the core and the notes (1 note errors, 2 and 3 patches,
+    4 no core), so any answer that parses means the skill works."""
+    proc = _fieldnotes(home, "doctor", "--read-only", "--json")
+    try:
+        data = json.loads(proc.stdout)
+        core, report = data["report"]["core"], data["report"]
+        errors = [f"{where}: {message}" for level, where, message in data["lint"] if level == "error"]
+    except (ValueError, KeyError, TypeError):
+        rep.bad(f"dry run failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()[-300:]}")
+        return
+    if core["exists"]:
+        rep.ok(f"dry run: core {core['version']}, {report['patches']['total']} live patches, "
+               f"{report['notes']['total']} notes")
+    else:
+        rep.warn("Hermes core not found, patches are not checked — set hermes_root in field-notes.json")
+    if errors:
+        more = f"; and {len(errors) - 3} more" if len(errors) > 3 else ""
+        rep.warn(f"errors in the notes: {'; '.join(errors[:3])}{more} — fix them, see `fieldnotes.py lint`")
 
 
 def _env_file_has(home, name):

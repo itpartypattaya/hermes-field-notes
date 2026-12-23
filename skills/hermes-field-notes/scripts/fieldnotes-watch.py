@@ -118,7 +118,7 @@ def main():
     try:
         proc = subprocess.run([sys.executable, "-B", str(script), "tick", "--hermes-home", str(home)],
                               capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout)
+                              timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         throttled_error(home, "timeout", f"⚠️ field-notes: check took longer than {timeout} s and was stopped")
         return 0

@@ -80,8 +80,9 @@ python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py --dry-run
 python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py
 ```
 
-Requirements: Hermes Agent ≥ 0.21 (scripts checked against 0.23.3, pitfalls against 0.22.0), Python 3.11+, standard library only.
-Patch checks need the core as a directory; `drift` additionally needs it to be a git checkout.
+Requirements: Hermes Agent ≥ 0.21 (scripts checked against 1.0.8, pitfalls against 0.22.0), Python 3.11+, standard library only.
+Patch checks need the core as a directory; `drift` additionally needs it to be a git checkout, and
+`origin/main` in it to tell your commits from Hermes' own on a build from `main`.
 
 ## Using it
 
@@ -100,27 +101,33 @@ python3 $FN dashboard --format md
 
 `--read-only` guarantees no writes and no network (the cron entry point `tick` refuses it).
 Without `.git` the core is named by its `install-stamp.json` (Docker, Nix, desktop app); for a bare copy add
-`--core-version X.Y.Z`.
+`--core-version X.Y.Z` (its `pyproject.toml` does not name the release).
 
 ### Example: `doctor` after an update
 
 ```
-🩺 Hermes 0.21.5 · 🩹 5 ✅ · 1 ❌ · 🪤 24
+🩺 Hermes 1.0.8 — ❌ 1 patch(es) lost — re-apply needed
 
-Core
-0.21.5 · rc.33-v0.21.5 · 8d30c4e
-Updated 30.09 12:45 (UTC) (6 d ago) · was 0.21.3 (4f1c2a9)
-Core changes outside the registry: none ✅
+⚙️ Hermes core
+Version 1.0.8
+Tracked since 20.12.2026
 
-Patches — 6
-bugfixes 4 · customizations 2 · workarounds 0
-✅ 5 signs in place · ❌ 1 missing · ❔ 0 unknown
-⬆️ fixed upstream (all time): 4 · bugfixes without an issue: 2
-Core files under patches: 7 · oldest patch: 91 d
-  ❌ 429 shown as an auth error · missing · 91 d
-  …
+🩹 My patches: 2
+❌ Lost after an update — 1, re-apply:
+• Codex quota is not reported as a login failure #89401
+✅ Working — 1:
+• Replies stay in the forum topic they came from
 
-doctor: a patch is MISSING — re-apply it (with the owner's consent)
+📒 Notes: 3 · +0 this month
+
+✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided
+Checked 20.12 10:00 (UTC) · refreshed hourly
+
+changes since the last check:
+  🔄 Hermes core updated: 1.0.7 (11f008e) → 1.0.8 (152d41c)
+  ❌ Patch «429 auth» is lost — re-apply it: python3 /opt/patches/quota_auth.py
+
+doctor: 1 patch(es) MISSING — re-apply (with the owner's consent)
 ```
 
 ## How patches are checked
@@ -151,7 +158,9 @@ false green. Details: [`note-format.md`](skills/hermes-field-notes/references/no
 - Network: the Telegram Bot API, only when the dashboard is enabled and only to the chat you set
   (the bot token is read from the environment or `$HERMES_HOME/.env` and never printed); and the
   public GitHub API, without credentials, a few requests every 12 hours to compare your core with
-  the latest release (`upstream.check: false` turns it off).
+  the latest release (`upstream.check: false` turns off only these GitHub requests).
+- What goes to Telegram is masked for obvious secrets; a patch note that holds one appears there by its
+  id only, with a warning. `lint` names the note.
 - Writes: the notes store, `$HERMES_HOME/cache/field-notes-state.json`, the cron script copy in
   `$HERMES_HOME/scripts/`, and the cron job if you run `install_cron.py`. The core is only read.
   Without a dashboard chat, `install_cron.py` sends the job's alerts to the Telegram home channel

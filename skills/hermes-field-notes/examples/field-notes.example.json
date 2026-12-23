@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to $HERMES_HOME/field-notes.json (scripts/install.py does it once) and edit. Missing keys fall back to defaults; precedence: CLI flag > FIELDNOTES_* env > this file > default. Keys starting with '_' are ignored.",
+  "_comment": "Copy to $HERMES_HOME/field-notes.json (scripts/install.py does it once) and edit. Missing keys fall back to defaults; precedence: CLI flag > FIELDNOTES_* env > this file > default. Keys starting with '_' are ignored. true and false are written without quotes: a quoted one is an error.",
 
   "_comment_store_dir": "Where the notes live. Empty = $HERMES_HOME/field-notes. Point several agents (or profiles) at one folder to share a store.",
   "store_dir": "",
@@ -10,7 +10,8 @@
   "_comment_patch_scripts_base": "Base folder for relative patch_script paths in patch notes; used only to print the re-apply command. The skill never runs patch scripts.",
   "patch_scripts_base": "",
 
-  "timezone": "Europe/Berlin",
+  "_comment_timezone": "IANA name for the dates on the dashboard and in notes, for example Europe/Berlin.",
+  "timezone": "UTC",
   "language": "en",
 
   "_comment_drift": "Files ignored when listing core changes outside the registry: caches and the backups patch scripts leave next to the files they edit.",
@@ -23,8 +24,7 @@
     "thread_id": "",
     "pin": true,
     "bot_token_env": "TELEGRAM_BOT_TOKEN",
-    "freshness_hours": 6,
-    "max_patches": 40
+    "freshness_hours": 6
   },
 
   "_comment_alerts": "How often the same failure (bot errors, missing store) may be repeated. State changes are always reported once.",
@@ -32,6 +32,6 @@
 
   "watch": {"timeout_sec": 180},
 
-  "_comment_upstream": "Where to look for the latest Hermes release and how far main has moved (GitHub API, no credentials, a few requests every check_hours). check=false keeps the skill fully offline.",
+  "_comment_upstream": "Where to look for the latest Hermes release and how far main has moved (GitHub API, no credentials, a few requests every check_hours). check=false stops only these GitHub requests: an enabled dashboard still talks to Telegram, and the cron job delivers its alerts where install_cron.py --deliver said. No network at all: check=false, dashboard.enabled=false and a job with --deliver local.",
   "upstream": {"check": true, "repo": "NousResearch/hermes-agent", "branch": "main", "check_hours": 12}
 }
