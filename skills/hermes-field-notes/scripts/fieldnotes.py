@@ -89,12 +89,15 @@ SECRET_PATTERNS = [
     ("npm token", re.compile(r"(?<![\w-])npm_[A-Za-z0-9]{30,}")),
     ("bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
     ("basic auth", re.compile(r"""(?i)(?P<keep>\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/=_-]{8,}""")),
-    # a placeholder or a variable ($VAR, <…>, ***, None, os.environ…) is not a password; nor is a function call, but
-    # for one with a string inside (SecretStr("…")): that string may be it, while for getpass and input it is a prompt
+    # a placeholder or a variable ($VAR, <…>, ***, None, os.environ…) is not a password; nor is a plain function call:
+    # f() with no digit in the name, get_x(name) and a.b(name) of names. A password may have brackets too
+    # ("Tr0ub(4dor)"), so anything else is one. A string in a call (SecretStr("…")) is a password; for getpass and
+    # input it is a prompt
     ("password", re.compile(r"""(?i)(?P<keep>(?:password|passwd)\s*=(?!=)\s*)"""
                             r"""(?!["']?(?:[$<*%{.…]|(?:none|null|true|false)\b|os\.|process\.env))"""
-                            r"""(?!(?:[a-z_][\w.]*\([^()"'\n]*\)|(?:getpass\.)?getpass\([^()\n]*\)|input\([^()\n]*\)))"""
-                            r"""(?:"[^"\n]+"|'[^'\n]+'|[a-z_][\w.]*\(\s*(?:"[^"\n]*"|'[^'\n]*')|[^\s"'`&;,|<>)]+)""")),
+                            r"""(?!(?:(?-i:[a-z_][A-Za-z_.]*)\(\)|(?-i:[a-z]+[_.][a-z_.]+)\([a-z_][\w.]*(?:,\s*[a-z_][\w.]*)*\)"""
+                            r"""|(?:getpass\.)?getpass\([^()\n]*\)|input\([^()\n]*\))(?:\.[a-z_]+\(\))*(?=[.:]?(?:[\s"'`&;,|<>)\]}]|$)))"""
+                            r"""(?:"[^"\n]+"|'[^'\n]+'|[a-z_][\w.]*\(\s*(?:"[^"\n]*"|'[^'\n]*')|(?:[^\s"'`&;,|<>()]|\([^\s"'`&;,|<>()]*\)|\()+)""")),
     ("jwt", re.compile(r"(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
 
