@@ -81,8 +81,9 @@ python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py --dry-run
 python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py
 ```
 
-Нужно: Hermes Agent ≥ 0.21 (скрипты проверены на 0.23.3, грабли — на 0.22.0), Python 3.11+, только стандартная библиотека.
-Для проверки патчей ядро должно лежать каталогом; для `drift` — ещё и быть git-чекаутом.
+Нужно: Hermes Agent ≥ 0.21 (скрипты проверены на 1.0.8, грабли — на 0.22.0), Python 3.11+, только стандартная библиотека.
+Для проверки патчей ядро должно лежать каталогом; для `drift` — ещё и быть git-чекаутом,
+а на сборке из `main` — с веткой `origin/main` внутри, иначе свои коммиты не отличить от коммитов Hermes.
 
 ## Как пользоваться
 
@@ -101,7 +102,7 @@ python3 $FN dashboard --format md
 
 `--read-only` гарантирует: ни записи, ни сети (`tick`, точка входа cron, его не принимает).
 Без `.git` версию ядра даёт его `install-stamp.json` (Docker, Nix, десктоп-приложение); для голой копии добавьте
-`--core-version X.Y.Z`.
+`--core-version X.Y.Z` (её `pyproject.toml` не называет релиз).
 
 ![The life of one patch: a bugfix lives until the core fixes it; a customization stays local forever](docs/patch-lifecycle.png)
 
@@ -121,7 +122,9 @@ python3 $FN dashboard --format md
 - Сеть — Telegram Bot API, только при включённом дашборде и только в заданный чат (токен бота
   берётся из окружения или `$HERMES_HOME/.env` и нигде не печатается), и публичный GitHub API без
   ключей: пара запросов раз в 12 часов, чтобы сравнить ядро с последним релизом (`upstream.check: false`
-  выключает).
+  выключает только эти запросы к GitHub).
+- В тексте для Telegram маскируется то, что похоже на секреты; заметка-патч с секретом видна там только по id,
+  с предупреждением. Саму заметку назовёт `lint`.
 - Запись — хранилище заметок, `$HERMES_HOME/cache/field-notes-state.json`, копия cron-скрипта в
   `$HERMES_HOME/scripts/` и cron-задача, если запустить `install_cron.py`. Ядро только читается.
 

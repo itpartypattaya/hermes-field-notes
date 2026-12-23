@@ -18,9 +18,9 @@ yourself), and register it with a patch note so the skill can tell when it is mi
    `not_contains`: a marker that survived while the code under it was replaced is then caught.
 4. **Back up before writing** (`file.py.pre-<patch-name>`), write atomically, then run
    `python3 -m py_compile file.py`; on a compile error restore the backup.
-5. **Know the version.** Read `version` from `pyproject.toml`. Development builds say `0.0.0` —
-   do not treat that as "newer than everything"; use the git tag or the SHA (without `.git`: `baseVersion`
-   and `commit` in `install-stamp.json`). Give the script one
+5. **Know the version.** Not from `pyproject.toml`: it says `0.0.0` since 0.21.6 and a frozen `1.0.6` since
+   1.0.7, whatever the release is. Use the git tag or the SHA (without `.git`: `baseVersion` and `commit` in
+   `install-stamp.json`). Give the script one
    branch per range of versions where the anchors differ, and mirror those ranges as `editions`
    in the checks file.
 6. **Detect the upstream fix.** If the core already contains the fix, print "fixed upstream" and

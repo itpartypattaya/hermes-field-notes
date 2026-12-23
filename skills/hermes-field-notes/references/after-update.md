@@ -25,7 +25,8 @@ python3 "${HERMES_SKILL_DIR}/scripts/install_cron.py" \
 
 `install_cron.py` imports Hermes' cron API, so it re-runs itself with the interpreter Hermes runs
 on: the package manager's active environment (`$HERMES_HOME/installs/<key>/facts.json`), else the
-legacy `<hermes-agent>/venv`. Without `--deliver`, alerts go to the dashboard chat, else to the
+legacy `<hermes-agent>/venv`. A job that exists but is paused is not replaced: the script prints the
+`hermes cron resume` command for it and exits with 1. Without `--deliver`, alerts go to the dashboard chat, else to the
 Telegram home channel (`TELEGRAM_HOME_CHANNEL`), else `local`, where nobody reads them.
 
 The job is `no_agent`: the scheduler runs the script and delivers its stdout as is; empty stdout is

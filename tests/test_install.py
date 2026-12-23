@@ -175,7 +175,8 @@ class AgyInstallTest(HomeCase):
         self.assertEqual(ic.hermes_python(self.home), (env, env / "bin" / "python3"))   # managed env first
         runs = []
 
-        def run(argv, env=None):
+        def run(argv, env=None, stdin=None):
+            self.assertEqual(stdin, subprocess.DEVNULL)
             runs.append((argv, env.get(ic.REEXEC)))
             return subprocess.CompletedProcess(argv, 7)
         with contextlib.redirect_stderr(io.StringIO()):

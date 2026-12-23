@@ -1,5 +1,55 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a full review of 1.3.1. The core version was checked on the release tags 0.21.6–1.0.8.
+
+**Core and patches**
+
+- **The core version** comes from the release tag. Since Hermes 1.0.7 `pyproject.toml` says a frozen `1.0.6`, so
+  1.0.8 was shown as 1.0.6, a patch for 1.0.7+ became a silent `N/A`, and one for older releases a false `MISSING`.
+  On a build from `main` the version is the newest release merged into it, not the nearest candidate tag. A
+  checkout without tags reads `install-stamp.json` of the same commit. A bare copy is `UNKNOWN (version_unknown)`:
+  name it with `--core-version`.
+- **A build from `main`** no longer lists Hermes' own commits and files as local edits: `drift` compares with the
+  common ancestor with `origin/<upstream.branch>`. Without that branch in the checkout it says that the commits
+  after the release cannot be told apart. `drift --json` has the new field `local_commits`.
+- **"No patches — the core is unmodified"** is said only when that was checked.
+- **A patch note with a broken `status` or `type`** is `UNKNOWN (bad_note)` instead of leaving the check.
+- **File names with non-Latin letters** are matched with their patch notes.
+
+**What leaves the machine**
+
+- A patch note that holds a secret appears on the dashboard and in alerts by its id and a warning only; all other
+  texts there are masked. New kinds in the mask and in `lint`: a bot token inside a Bot API URL, `password=…`,
+  `Authorization: Basic …`, `npm_…`. A user name in a path no longer takes the following words with it.
+- **Config types are checked.** `"enabled": "false"` (a string) used to switch publishing on; now it is an error
+  that names the setting, before any request. The same for `pin`, `upstream.check`, numbers and lists.
+- The re-apply command in an alert quotes the path, and is not printed for a name with shell characters.
+  `lint` does not check links to absolute and network paths.
+
+**Dashboard and state**
+
+- `dashboard --publish` exits with 1 and prints the reason when the message was not published.
+- A run killed while sending does not post a second message. `chat not found` no longer drops the message id.
+- An update of the core first seen by `dashboard --publish` is still reported by the next hourly run.
+- A state file with a broken part no longer stops every run: that part starts anew, a copy is kept.
+- The cached release belongs to its `upstream.repo` and `branch`.
+- `dashboard.max_patches` is gone from the defaults and the example: it never did anything. A config that has it
+  still loads.
+
+**Notes and setup**
+
+- **`search` takes an error text as it is:** quotes and common words are ignored, exact matches come first, and
+  notes with only part of the words are shown as partial matches.
+- `index` and `migrate` keep a hand-written `INDEX.md` as `INDEX.old.md` before replacing it. A repeated
+  `migrate` copies a missing `.checks.json`; a different one is a conflict.
+- `new --title` keeps backslashes and quotes; an apostrophe in plain text is not an open quote; `tags: a, b` works.
+- `install.py` explains a core that was not found and errors in notes instead of printing a piece of JSON.
+  `install_cron.py` names a paused job and the command that resumes it, exit code 1.
+- The hourly watch and the installers start their child processes with an empty stdin.
+- The tests delete their temporary folders on Windows too.
+
 ## 1.3.1 — 2026-12-04
 
 - **`dashboard --refresh`** asks GitHub for the latest release now, ignoring `upstream.check_hours`.

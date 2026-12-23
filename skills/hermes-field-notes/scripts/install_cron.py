@@ -22,7 +22,8 @@ Flags:
     --force                     create even if a job already exists
     --dry-run                   print what would be created and exit
 
-An existing job is recognised by its `script` field. If the scheduler's job list
+An existing job is recognised by its `script` field; a paused one is named with the command that
+resumes it (exit 1), not replaced. If the scheduler's job list
 cannot be read, the script stops — it never treats "unreadable" as "no jobs".
 """
 
@@ -78,7 +79,8 @@ def ensure_hermes_python(argv, home=None, run=subprocess.run):
     except OSError:
         pass
     print(f"-- using the Hermes interpreter {python}", file=sys.stderr)
-    return run([str(python), str(Path(__file__).resolve()), *argv], env={**os.environ, REEXEC: "1"}).returncode
+    return run([str(python), str(Path(__file__).resolve()), *argv], env={**os.environ, REEXEC: "1"},
+               stdin=subprocess.DEVNULL).returncode
 
 
 def _import_jobs():
@@ -111,6 +113,11 @@ def existing(jobs):
     if not isinstance(listed, list):
         raise ListError("unexpected shape of the cron job list")
     return [j for j in listed if (j or {}).get("script") == SCRIPT]
+
+
+def _is_active(job):
+    """Not paused and not disabled — the scheduler's own rule (`cron/jobs.py`)."""
+    return bool(job.get("enabled", True)) and job.get("state") != "paused" and not job.get("paused_at")
 
 
 def _env_value(name):
@@ -180,9 +187,16 @@ def main(argv=None):
         return 1
     if found and not args.force:
         for job in found:
+            if not _is_active(job):
+                continue
             print(f"-- {SCRIPT} already runs as job {job.get('id')} "
                   f"(schedule {job.get('schedule_display') or job.get('schedule')}, deliver {job.get('deliver')}) "
                   "— left alone (use --force to add another)")
+        if not any(map(_is_active, found)):
+            print(f"-- {SCRIPT} has a job, but it is switched off, so nothing checks the core. Switch it on:")
+            for job in found:
+                print(f"  hermes cron resume {job.get('id')}")
+            return 1
         return 0
     job = jobs.create_job(prompt=None, schedule=args.schedule, name=NAME, deliver=deliver,
                           script=SCRIPT, no_agent=True)

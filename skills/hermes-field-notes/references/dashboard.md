@@ -51,11 +51,12 @@ Checked 07.10 00:31 · refreshed hourly
 | Part | Source | Why it matters |
 |---|---|---|
 | Verdict line: all good / patches lost / needs a look (what exactly) / new release out | everything below | the pinned bar is all most people read |
-| Version; release or build from main, and its date | `pyproject.toml`, git, GitHub releases | what the agent actually runs on |
+| Version; release or build from main, and its date | release tag in git, else `install-stamp.json`; GitHub releases | what the agent actually runs on |
 | Installed (date, days ago) | Hermes' bootstrap record, else first seen by the skill | tie "it broke" to an update |
 | Latest release: you have it / newer / 🆕 out | GitHub API, `upstream.repo` | whether there is something to update to |
 | How far main has moved since your build | GitHub compare API | how stale a main build is |
-| Core files edited without a patch note | `drift` | those edits vanish on the next update |
+| Core files edited without a patch note; your own commits | `drift` | those edits vanish on the next update |
+| "Core edits are not checked", "Commits after vX.Y.Z … cannot tell" | no `.git`, or no `origin/<branch>` in it | an unchecked core is never called unmodified |
 | My patches, grouped: lost, undecided, fixed in Hermes, working | `patches check` + `patch_what` | the main signal after an update, in plain words |
 | Notes: total, new this month, to re-check after the update, unconfirmed | frontmatter | which knowledge may be stale |
 | Legend and "checked at" | — | how to read it and how fresh it is |
@@ -86,10 +87,17 @@ the run moves the cached tag, so the tick would not see it as new. A failed refr
   second message. A failed pin is retried on the next run without resending.
 - Unchanged content → no request at all; the "checked at" line is refreshed every
   `freshness_hours` (default 6).
-- Deleted message → sent and pinned again, with a one-line alert.
+- Deleted message → sent and pinned again, with a one-line alert. `chat not found` is not a deleted message:
+  the id is kept until the bot is back in the chat.
 - Rate limits are honoured (`retry_after`). A send that got no answer (timeout, 5xx) may have
   reached the chat, so it is never repeated automatically: one alert, then the owner checks the chat
-  and runs `dashboard --publish --force`. A message that can no longer be edited keeps its id and
+  and runs `dashboard --publish --force`. The mark is written before the request, so a run killed
+  while sending does not post twice either. A message that can no longer be edited keeps its id and
   reports the error; only a deleted message is sent again.
+- `dashboard --publish` exits with 1 and prints the reason when the message was not published. A failed
+  pin is printed too, but the exit code stays 0: the message itself is up to date.
+- Secrets: every text is masked. A patch note in which `lint` sees a secret is shown by its id and a
+  warning, without its label, link and command.
+- An update of the core first seen by `dashboard --publish` is still reported by the next hourly run.
 - State lives in `$HERMES_HOME/cache/field-notes-state.json`, keyed by profile, bot, chat and
   thread: moving the dashboard to another chat starts a new message there.

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,15 @@ ENV_KEYS = ("HERMES_HOME", "FIELDNOTES_STORE_DIR", "FIELD_NOTES_DIR", "FIELDNOTE
 PYPROJECT = '[project]\nname = "hermes-agent"\nversion = "{v}"\n'
 
 
+def remove_tree(path):
+    """Delete a folder for good. git keeps its objects read-only, and Windows refuses to delete those until
+    they are writable; with ignore_errors such a folder stayed in the temp directory after every run."""
+    def make_writable(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": make_writable})
+
+
 def note_text(note_id, **meta):
     base = {"schema_version": 1, "id": note_id, "title": "A claim about something", "date": note_id[:10],
             "updated": note_id[:10], "type": "pitfall", "area": "cron", "status": "active",
@@ -55,6 +65,7 @@ class HomeCase(unittest.TestCase):
         for k in ENV_KEYS:
             os.environ.pop(k, None)
         self.tmp = Path(tempfile.mkdtemp(prefix="fn-test-"))
+        self.addCleanup(remove_tree, self.tmp)  # runs after a failed test and a failed setUp of a subclass too
         self.home = self.tmp / "hermes"
         self.home.mkdir()
         os.environ["HERMES_HOME"] = str(self.home)
@@ -69,7 +80,6 @@ class HomeCase(unittest.TestCase):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     # -- builders ---------------------------------------------------------
     def make_core(self, version="0.21.5", files=None, git=False):
