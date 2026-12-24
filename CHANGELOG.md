@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — 2026-12-24
 
 Fixes from a full review of 1.3.1. The core version was checked on the release tags 0.21.6–1.0.8.
 
