@@ -59,14 +59,6 @@ class InstallTest(HomeCase):
         self.run_py(SCRIPTS / "install.py")
         self.assertEqual(json.loads((self.home / "field-notes.json").read_text(encoding="utf-8")), {"language": "ru"})
 
-    def test_check_flags_enabled_dashboard_without_token(self):
-        self.run_py(SCRIPTS / "install.py")
-        (self.home / "field-notes.json").write_text('{"dashboard": {"enabled": true, "chat_id": "-1001"}}',
-                                                    encoding="utf-8")
-        proc = self.run_py(SCRIPTS / "install.py", "--check")
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("no TELEGRAM_BOT_TOKEN", proc.stdout)
-
     def test_install_cron_dry_run_idempotent_and_safe(self):
         cron = self.make_core() / "cron"
         cron.mkdir()
@@ -133,31 +125,10 @@ class WatchTest(HomeCase):
 
 
 class AgyInstallTest(HomeCase):
-    """1.2.6: .env syntax, home channel delivery, Hermes' interpreter, watch encoding and throttling."""
+    """1.2.6: Hermes' interpreter, watch encoding and throttling."""
 
     run_py = InstallTest.run_py
     run_watch = WatchTest.run_watch
-
-    def test_check_reads_export_and_spaces_in_env(self):
-        self.run_py(SCRIPTS / "install.py")
-        (self.home / "field-notes.json").write_text('{"dashboard": {"enabled": true}}', encoding="utf-8")
-        (self.home / ".env").write_text('export TELEGRAM_BOT_TOKEN = "123:abc"\nTELEGRAM_HOME_CHANNEL= -1001  # main\n',
-                                        encoding="utf-8")
-        proc = self.run_py(SCRIPTS / "install.py", "--check")
-        self.assertIn("bot token and chat are configured", proc.stdout)
-        (self.home / ".env").write_text("TELEGRAM_BOT_TOKEN=123:abc\nTELEGRAM_HOME_CHANNEL=\n",
-                                        encoding="utf-8")
-        proc = self.run_py(SCRIPTS / "install.py", "--check")
-        self.assertIn("no chat_id", proc.stdout)
-
-    def test_cron_delivers_to_the_home_channel_without_chat_id(self):
-        self.make_core()
-        self.run_py(SCRIPTS / "install.py")
-        proc = self.run_py(SCRIPTS / "install_cron.py", "--dry-run")
-        self.assertEqual(json.loads(proc.stdout)["deliver"], "local")
-        (self.home / ".env").write_text("export TELEGRAM_HOME_CHANNEL=-1001\n", encoding="utf-8")
-        proc = self.run_py(SCRIPTS / "install_cron.py", "--dry-run")
-        self.assertEqual(json.loads(proc.stdout)["deliver"], "telegram")
 
     def test_finds_the_hermes_interpreter(self):
         ic = load("install_cron", "install_cron.py")

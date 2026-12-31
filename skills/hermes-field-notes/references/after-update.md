@@ -27,7 +27,8 @@ python3 "${HERMES_SKILL_DIR}/scripts/install_cron.py" \
 on: the package manager's active environment (`$HERMES_HOME/installs/<key>/facts.json`), else the
 legacy `<hermes-agent>/venv`. A job that exists but is paused is not replaced: the script prints the
 `hermes cron resume` command for it and exits with 1. Without `--deliver`, alerts go to the dashboard chat, else to the
-Telegram home channel (`TELEGRAM_HOME_CHANNEL`), else `local`, where nobody reads them.
+Telegram home channel Hermes has for this agent, else `local`, where nobody reads them. If Hermes cannot be
+asked (the skill without the plugin), the script makes no job and wants `--deliver`.
 
 The job is `no_agent`: the scheduler runs the script and delivers its stdout as is; empty stdout is
 a silent run. No model is called. The script prints a line only when something changed:

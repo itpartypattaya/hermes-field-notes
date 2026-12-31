@@ -17,7 +17,7 @@
   "_comment_drift": "Files ignored when listing core changes outside the registry: caches and the backups patch scripts leave next to the files they edit.",
   "drift": {"ignore_globs": ["**/__pycache__/**", "*.pyc", "*.orig", "*.rej", "*.bak", "*.bak-*", "*.pre-*"]},
 
-  "_comment_dashboard": "One pinned Telegram message, edited in place by the agent's own bot. Off until you enable it. chat_id empty = TELEGRAM_HOME_CHANNEL (+ TELEGRAM_HOME_CHANNEL_THREAD_ID). An explicit chat_id never inherits the home thread: set thread_id for a forum topic. The bot must be an admin with the right to pin messages.",
+  "_comment_dashboard": "One pinned Telegram message, edited in place by the agent's own bot. Off until you enable it. It needs the plugin (`hermes plugins enable hermes-field-notes`), not the skill alone. chat_id empty = the Telegram home channel of this agent. bot_token_env: TELEGRAM_BOT_TOKEN, or FIELDNOTES_BOT_TOKEN for a bot of its own. An explicit chat_id never inherits the home thread: set thread_id for a forum topic. The bot must be an admin with the right to pin messages.",
   "dashboard": {
     "enabled": false,
     "chat_id": "",

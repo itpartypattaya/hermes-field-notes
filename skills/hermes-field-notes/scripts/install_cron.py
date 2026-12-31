@@ -17,7 +17,7 @@ legacy `<hermes-agent>/venv`) and re-runs itself with it:
 Flags:
     --deliver local|origin|telegram[:<chat_id>[:<thread_id>]]   where alert lines go
               (default: the dashboard chat from field-notes.json, else the Telegram
-              home channel when TELEGRAM_HOME_CHANNEL is set, else local)
+              home channel of this agent, as Hermes knows it, else local)
     --schedule "17 * * * *"     how often the check runs (default: hourly)
     --force                     create even if a job already exists
     --dry-run                   print what would be created and exit
@@ -36,7 +36,6 @@ sys.dont_write_bytecode = True
 import argparse  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
-import re  # noqa: E402
 import subprocess  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -120,22 +119,16 @@ def _is_active(job):
     return bool(job.get("enabled", True)) and job.get("state") != "paused" and not job.get("paused_at")
 
 
-def _env_value(name):
-    """NAME from the environment, else from $HERMES_HOME/.env (where the gateway reads it)."""
-    if os.environ.get(name, "").strip():
-        return os.environ[name].strip()
-    try:
-        lines = (HOME / ".env").read_text(encoding="utf-8-sig").splitlines()
-    except OSError:
-        return ""
-    for line in lines:
-        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
-        if m and m.group(1) == name:
-            raw = m.group(2).strip()
-            if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-                return raw[1:-1].strip()
-            return re.sub(r"\s+#.*$", "", raw).strip()
-    return ""
+def _has_home_channel():
+    """Ask Hermes whether this agent has a Telegram home channel. A job that would tell nobody is not made."""
+    proc = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve().parent / "fieldnotes.py"), "dashboard",
+                           "--status", "--hermes-home", str(HOME)], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+    if proc.returncode:
+        raise SystemExit(f"ERROR: cannot tell where alerts should go: {proc.stderr.strip()}\n"
+                         "Say it: --deliver telegram (the home channel), --deliver telegram:<chat_id>[:<thread_id>], "
+                         "or --deliver local (kept on this machine, nobody is told)")
+    return bool(json.loads(proc.stdout)["chat"])
 
 
 def default_deliver():
@@ -150,7 +143,7 @@ def default_deliver():
     if chat:
         thread = str(dash.get("thread_id") or "").strip()
         return f"telegram:{chat}:{thread}" if thread else f"telegram:{chat}"
-    return "telegram" if _env_value("TELEGRAM_HOME_CHANNEL") else "local"
+    return "telegram" if _has_home_channel() else "local"
 
 
 def main(argv=None):
@@ -171,9 +164,9 @@ def main(argv=None):
         print(f"ERROR: missing {HOME}/scripts/{SCRIPT} — run scripts/install.py first "
               "(Hermes only runs cron scripts from that directory)", file=sys.stderr)
         return 1
-    deliver = args.deliver or default_deliver()
-    plan = {"name": NAME, "schedule": args.schedule, "script": SCRIPT, "no_agent": True, "deliver": deliver}
     if args.dry_run:
+        plan = {"name": NAME, "schedule": args.schedule, "script": SCRIPT, "no_agent": True,
+                "deliver": args.deliver or default_deliver()}
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
     code = ensure_hermes_python(argv)
@@ -198,6 +191,7 @@ def main(argv=None):
                 print(f"  hermes cron resume {job.get('id')}")
             return 1
         return 0
+    deliver = args.deliver or default_deliver()
     job = jobs.create_job(prompt=None, schedule=args.schedule, name=NAME, deliver=deliver,
                           script=SCRIPT, no_agent=True)
     print(f"OK: created job {job['id']} — {SCRIPT}, {args.schedule}, deliver {deliver}")

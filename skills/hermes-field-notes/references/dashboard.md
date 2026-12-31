@@ -1,8 +1,10 @@
 # The pinned dashboard
 
 One Telegram message in a chat or forum topic, pinned and edited in place — never a stream of new
-messages. It is written by the agent's own bot: the core `send_message` tool can send and react but
-cannot edit or pin a message, so the script calls the Bot API directly with the same token.
+messages. It is written by the agent's own bot: `hermes send` cannot edit or pin a message, so the plugin
+has a command for it, `hermes field-notes publish`. It runs inside Hermes and gets the bot token from there;
+the scripts only start it. With the skill alone, without the plugin, there is no pinned dashboard; nor is
+there one under `plugins.isolation: host` (off by default), where Hermes skips the commands of plugins.
 
 ## Setup
 
@@ -12,15 +14,17 @@ In `$HERMES_HOME/field-notes.json`:
 "dashboard": {"enabled": true, "chat_id": "-1001234567890", "thread_id": "42", "pin": true}
 ```
 
-- `chat_id` empty → `TELEGRAM_HOME_CHANNEL` and `TELEGRAM_HOME_CHANNEL_THREAD_ID`. An explicit
+- `chat_id` empty → the Telegram home channel of this agent (`/sethome`), topic included. An explicit
   `chat_id` never inherits the home thread; set `thread_id` for a forum topic.
-- The token is read from `bot_token_env` (default `TELEGRAM_BOT_TOKEN`): the environment first,
-  then `$HERMES_HOME/.env`. It is never printed.
+- `bot_token_env`: `TELEGRAM_BOT_TOKEN` (default), or `FIELDNOTES_BOT_TOKEN` for a bot of its own. The value
+  lives where Hermes keeps the secrets of this agent. It is never printed; `dashboard --status` says only
+  whether there is one. Only a value of this agent's own counts: a token from your terminal or of another
+  agent is not used.
 - The bot must be an admin with the right to pin messages; otherwise the message is sent and a
   one-line alert says the pin failed.
 - `language`: `en` or `ru`; dates use `timezone` (IANA name).
 
-Publish by hand with `fieldnotes.py dashboard --publish`; the hourly watch (see
+Publish by hand with `fieldnotes.py dashboard --publish` (or `hermes field-notes publish`); the hourly watch (see
 `after-update.md`) refreshes it automatically. Without Telegram, `dashboard --format md` gives the
 same report as text for any chat.
 

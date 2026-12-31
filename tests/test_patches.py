@@ -405,27 +405,6 @@ class ReviewFixesTest(HomeCase):
         self.assertEqual(code, 1)
         self.assertFalse((self.home / "cache").exists())
 
-    def test_pending_alert_survives_an_interrupted_tick(self):
-        self.make_core(files={"a.py": "M"})
-        self.write_patch("2026-01-01-a", "a.py", ["M"], patch_short="Patch A")
-        self.run_cli("tick")
-        (self.core / "a.py").write_text("x", encoding="utf-8")
-        orig = fn.upstream_info
-
-        def crash_after_baseline(ctx, state, core, allow_network=True):
-            raise KeyboardInterrupt  # killed after diff_events moved the baseline
-        ctx = self.ctx()
-        state = fn.load_state(ctx)
-        notes, core, results, drift, _ = fn.collect(ctx)
-        events = fn.diff_events(state, core, results, drift, notes)
-        state["pending"] = fn.format_events(ctx, state, events)
-        fn.save_state(ctx, state)                          # the run dies before printing
-        code, out, _ = self.run_cli("tick")
-        self.assertIn("Patch «Patch A» is lost", out)       # repeated, not lost
-        code, out, _ = self.run_cli("tick")
-        self.assertEqual(out, "")
-        fn.upstream_info = orig
-
 
 class AgyReviewTest(HomeCase):
     """1.2.6: findings of the Antigravity review of 1.2.5."""

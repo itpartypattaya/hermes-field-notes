@@ -23,6 +23,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse  # noqa: E402
+import contextlib  # noqa: E402
 import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
 import hashlib  # noqa: E402
@@ -33,13 +34,15 @@ import os  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import time  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 from pathlib import Path  # noqa: E402
+from typing import NamedTuple  # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SCHEMA_VERSION = 1
 SKILL_DIR = Path(__file__).resolve().parents[1]
 ASSETS = SKILL_DIR / "assets"
@@ -240,6 +243,8 @@ class Context:
         hroot = getattr(args, "hermes_root", None) or self.cfg.get("hermes_root") or str(self.home / "hermes-agent")
         self.hermes_root = Path(hroot).expanduser()
         self.read_only = bool(getattr(args, "read_only", False))
+        self.passed = [part for flag in ("config", "root", "hermes_root", "core_version") if getattr(args, flag, None)
+                       for part in ("--" + flag.replace("_", "-"), str(getattr(args, flag)))]
         self.core_version = getattr(args, "core_version", None)
         self.state_path = self.home / "cache" / "field-notes-state.json"
         self.lock_path = self.home / "cache" / "field-notes.lock"
@@ -260,29 +265,6 @@ class Context:
 
     def today(self):
         return self.local(now_utc()).date()
-
-
-def read_env_value(home, name):
-    """Value of NAME from the process environment, else from $HERMES_HOME/.env."""
-    value = os.environ.get(name)
-    if value:
-        return value.strip()
-    env_file = home / ".env"
-    try:
-        lines = env_file.read_text(encoding="utf-8-sig").splitlines()
-    except OSError:
-        return ""
-    for line in lines:
-        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
-        if not m or m.group(1) != name:
-            continue
-        raw = m.group(2).strip()
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-            raw = raw[1:-1]
-        else:
-            raw = re.sub(r"\s+#.*$", "", raw)
-        return raw.strip()
-    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -1862,35 +1844,89 @@ class BotApi:
         return str(text).replace(self.token, "<token>") if self.token else str(text)
 
 
-def dashboard_target(ctx):
-    d = ctx.cfg.get("dashboard") or {}
-    token = read_env_value(ctx.home, str(d.get("bot_token_env") or "TELEGRAM_BOT_TOKEN"))
-    chat = str(d.get("chat_id") or "").strip()
-    if chat:
-        thread = str(d.get("thread_id") or "").strip()
-    else:
-        chat = read_env_value(ctx.home, "TELEGRAM_HOME_CHANNEL")
-        thread = read_env_value(ctx.home, "TELEGRAM_HOME_CHANNEL_THREAD_ID")
-    return token, chat, thread
+# The names `plugin.yaml` declares: Hermes gives the plugin these and no others.
+TOKEN_NAMES = ("TELEGRAM_BOT_TOKEN", "FIELDNOTES_BOT_TOKEN")
+TOKEN_SHAPE = re.compile(r"\d+:[A-Za-z0-9_-]+")
+PUBLISH_TIMEOUT = 90
+
+
+class Target(NamedTuple):
+    token: str
+    chat: str
+    thread: str
+
+
+def token_name(ctx):
+    name = str((ctx.cfg.get("dashboard") or {}).get("bot_token_env") or TOKEN_NAMES[0])
+    if name not in TOKEN_NAMES:
+        # the wrong name is not repeated: it may be the token itself, pasted here
+        raise FieldNotesError(f"dashboard.bot_token_env must be {' or '.join(TOKEN_NAMES)}")
+    return name
+
+
+def _kill_tree(proc):
+    """`hermes` is a launcher: on Windows the Python it starts would live on and keep our pipes open."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # gone already, or not to be waited for
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=5)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):  # a launcher that ended first leaves its child to itself
+        proc.communicate(timeout=2)
+
+
+def run_hermes(ctx, *argv, timeout=PUBLISH_TIMEOUT):
+    """`hermes field-notes <argv>` for this home: (exit code, stdout, what went wrong or "").
+
+    The token stays on that side. The names of Telegram are taken out of the environment, so Hermes answers
+    with what this agent holds and not with what the caller happened to carry."""
+    home = Path(os.path.abspath(ctx.home))
+    of_profile = home.parent.name == "profiles"
+    env = {k: v for k, v in os.environ.items() if k not in TOKEN_NAMES and not k.startswith("TELEGRAM_")}
+    env.update(HERMES_HOME=str(home), PYTHONIOENCODING="utf-8")
+    found = shutil.which("hermes")
+    command = [found] if found else [sys.executable, "-m", "hermes_cli.main"]
+    if not found:
+        core = (home.parent.parent if of_profile else home) / "hermes-agent"
+        env["PYTHONPATH"] = str(core if core.is_dir() else ctx.hermes_root)
+    if not of_profile:  # without it Hermes takes the agent chosen with `hermes profile use`
+        command += ["-p", "default"]
+    try:
+        proc = subprocess.Popen([*command, "field-notes", *argv, "--home", str(home), *ctx.passed], env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace", start_new_session=True)
+    except OSError as exc:
+        return EXIT_ERR, "", f"cannot run hermes: {exc}"
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        return EXIT_ERR, "", f"hermes field-notes did not finish in {timeout:g} s"
+    if proc.returncode == 0:
+        return EXIT_OK, out, ""
+    if "is not a `hermes` command" in err or "invalid choice: 'field-notes'" in err:
+        return EXIT_ERR, "", ("Hermes does not know the field-notes command; install the plugin or run "
+                              "`hermes plugins enable hermes-field-notes`")
+    said = err.strip().splitlines()
+    problem = said[-1].removeprefix("fieldnotes: ") if said else f"hermes exited with {proc.returncode}"
+    return proc.returncode, out, mask_secrets(problem)[:300]
 
 
 def _chat_value(chat):
     return int(chat) if re.match(r"^-?\d+$", chat) else chat
 
 
-def dashboard_key(ctx):
+def dashboard_key(ctx, target):
     """The state entry of the dashboard message: this profile's, of this very bot, in this chat and topic."""
-    token, chat, thread = dashboard_target(ctx)
-    return f"{ctx.home.name}|{(token or '').split(':', 1)[0]}|{chat}|{thread}"
+    return f"{ctx.home.name}|{target.token.split(':', 1)[0]}|{target.chat}|{target.thread}"
 
 
-def publish(ctx, state, text, content_hash, api, save, force=False):
+def publish(ctx, state, text, content_hash, api, target, save, force=False):
     """Send / pin / edit the dashboard message. Returns a list of alert events."""
     d = ctx.cfg.get("dashboard") or {}
-    token, chat, thread = dashboard_target(ctx)
-    if not token or not chat:
-        raise FieldNotesError("dashboard needs a bot token and a chat id (see references/dashboard.md)")
-    key = dashboard_key(ctx)
+    chat, thread = target.chat, target.thread
+    key = dashboard_key(ctx, target)
     entry = state["dashboard"].setdefault(key, {})
     now = now_utc()
     fresh_h = float(d.get("freshness_hours") or 6)
@@ -2532,47 +2568,77 @@ class _nolock:
         return False
 
 
-def cmd_dashboard(ctx, args):
+def _report(ctx, state, refresh=False, publishing=False):
+    """The dashboard as data, and the lines about what was found on the way."""
+    notes, core, results, drift, items = collect(ctx, state)
+    if publishing:
+        ev = record_core(state, core, now_utc(), ctx.hermes_root)
+        if ev:  # this run moves the baseline, so the next tick would not see the update: leave it the line
+            state["pending"] = list(state.get("pending") or []) + format_events(ctx, state, [ev])
+    upstream, up_events = upstream_info(ctx, state, core, refresh=refresh)
+    # A release found here moves the cached tag, so the next tick would not see it as new:
+    # report it now instead of dropping it.
+    lines = format_events(ctx, state, up_events)
+    if refresh and upstream.get("error"):
+        lines.append(f"⚠️ upstream refresh failed — {upstream['error']}; showing the last good answer")
+    return build_report(ctx, state, notes, core, results, drift, items, upstream), lines
+
+
+def publish_dashboard(ctx, target, force=False, refresh=False, queue=False):
+    """Post, edit or pin the message. Runs inside `hermes field-notes publish`, which holds the token.
+    *queue*: the lines wait in the state for the tick that started this run."""
     require_store(ctx)
-    if args.publish:
-        ctx.require_writable("publish the dashboard")
-    with Lock(ctx.lock_path) if not ctx.read_only else _nolock():
+    with Lock(ctx.lock_path):
         state = load_state(ctx)
-        notes, core, results, drift, items = collect(ctx, state)
-        if not ctx.read_only and args.publish:
-            ev = record_core(state, core, now_utc(), ctx.hermes_root)
-            if ev:  # this run moves the baseline, so the next tick would not see the update: leave it the line
-                state["pending"] = list(state.get("pending") or []) + format_events(ctx, state, [ev])
-        cached = state.get("upstream")
-        upstream, up_events = upstream_info(ctx, state, core, refresh=args.refresh)
-        # A release found here moves the cached tag, so the next tick would not see it as new:
-        # report it now instead of dropping it.
-        lines = format_events(ctx, state, up_events)
-        if args.refresh and upstream.get("error"):
-            lines.append(f"⚠️ upstream refresh failed — {upstream['error']}; showing the last good answer")
-        report = build_report(ctx, state, notes, core, results, drift, items, upstream)
-        fmt = "telegram" if args.publish else args.format
-        text, digest = render(ctx, report, fmt)
-        if not args.publish:
-            if state.get("upstream") != cached:
-                save_state(ctx, state)  # keep what was fetched: the next view need not ask GitHub again
-            print(text)
-            for line in lines:
-                print(line)
+        report, lines = _report(ctx, state, refresh, publishing=True)
+        waiting = list(state.get("pending") or [])
+        state["pending"] = waiting + lines  # a run killed while it sends leaves them to the next tick
+        text, digest = render(ctx, report, "telegram")
+        events = publish(ctx, state, text, digest, BotApi(target.token), target, lambda: save_state(ctx, state),
+                         force=force)
+        if queue:
+            state["pending"] += format_events(ctx, state, events)
+            save_state(ctx, state)
             return EXIT_OK
-        token, _, _ = dashboard_target(ctx)
-        events = publish(ctx, state, text, digest, BotApi(token), lambda: save_state(ctx, state), force=args.force)
+        state["pending"] = waiting
         # shown even when the same failure was reported to the chat within repeat_hours
         lines += format_events(ctx, {"alerts": {}}, events)
         save_state(ctx, state)
     for line in lines:
         print(line)
-    entry = state["dashboard"].get(dashboard_key(ctx), {})
+    entry = state["dashboard"].get(dashboard_key(ctx, target), {})
     print(f"dashboard: {entry.get('last_action', '?')} · message {entry.get('message_id', '—')} · "
           f"pinned {bool(entry.get('pinned'))}")
     if entry.get("last_action") in ("failed", "unconfirmed"):
         print("fieldnotes: the dashboard was not published", file=sys.stderr)
         return EXIT_ERR
+    return EXIT_OK
+
+
+def cmd_dashboard(ctx, args):
+    if args.publish or args.status:
+        if args.publish:
+            require_store(ctx)
+            ctx.require_writable("publish the dashboard")
+        flags = [flag for flag, on in (("--force", args.force), ("--refresh", args.refresh)) if on]
+        code, out, problem = run_hermes(ctx, *(["publish", *flags] if args.publish else ["status"]))
+        if args.status:
+            out = "".join(out.splitlines(keepends=True)[-1:])  # the answer, without what Hermes may say before it
+        sys.stdout.write(out)
+        if problem:
+            raise FieldNotesError(problem, code)
+        return EXIT_OK
+    require_store(ctx)
+    with Lock(ctx.lock_path) if not ctx.read_only else _nolock():
+        state = load_state(ctx)
+        cached = state.get("upstream")
+        report, lines = _report(ctx, state, args.refresh)
+        text, _ = render(ctx, report, args.format)
+        if state.get("upstream") != cached:
+            save_state(ctx, state)  # keep what was fetched: the next view need not ask GitHub again
+    print(text)
+    for line in lines:
+        print(line)
     return EXIT_OK
 
 
@@ -2582,6 +2648,7 @@ def cmd_tick(ctx, args):
     Lines are kept in the state as `pending` until they are printed, so a run killed after the
     baseline moved on (timeout during Telegram calls) repeats them next time instead of losing them."""
     ctx.require_writable("run a cron tick (it saves state and may publish)")
+    started = time.monotonic()
     lines = []
     with Lock(ctx.lock_path):
         state = load_state(ctx)
@@ -2605,20 +2672,21 @@ def cmd_tick(ctx, args):
         upstream, up_events = upstream_info(ctx, state, core)
         events.extend(up_events)
         state["pending"] = list(state.get("pending") or []) + format_events(ctx, state, events)
-        events = []
         save_state(ctx, state)
-        d = ctx.cfg.get("dashboard") or {}
-        if d.get("enabled"):
-            report = build_report(ctx, state, notes, core, results, drift, items, upstream)
-            text, digest = render(ctx, report, "telegram")
-            token, chat, _ = dashboard_target(ctx)
-            if not token or not chat:
-                events.append({"kind": "bot_failing", "err": "no bot token or chat id", "throttle": "dash-config"})
-            else:
-                try:
-                    events.extend(publish(ctx, state, text, digest, BotApi(token), lambda: save_state(ctx, state)))
-                except FieldNotesError as exc:
-                    events.append({"kind": "bot_failing", "err": str(exc), "throttle": "dash-config"})
+    # Outside the lock: the command inside Hermes takes it. What the check found is already saved, so a Hermes
+    # that is broken or slow costs the dashboard, not the alerts.
+    problem = ""
+    if (ctx.cfg.get("dashboard") or {}).get("enabled"):
+        whole = float((ctx.cfg.get("watch") or {}).get("timeout_sec") or DEFAULTS["watch"]["timeout_sec"])
+        # a quarter stays for the end of Hermes and for printing: the watch stops this run after `whole`
+        left = whole * 0.75 - (time.monotonic() - started)
+        if left < 1:
+            problem = f"the check left no time (watch.timeout_sec is {whole:g})"
+        else:
+            _, _, problem = run_hermes(ctx, "publish", "--queue", timeout=min(PUBLISH_TIMEOUT, left))
+    with Lock(ctx.lock_path):
+        state = load_state(ctx)
+        events = [{"kind": "bot_failing", "err": problem, "throttle": "dash-config"}] if problem else []
         lines = list(state.get("pending") or []) + format_events(ctx, state, events)
         state["pending"] = lines
         save_state(ctx, state)
@@ -2766,7 +2834,8 @@ def build_parser():
     sub.add_parser("doctor", parents=[common], help="core + patches + drift + notes to re-verify").set_defaults(fn=cmd_doctor)
     p = sub.add_parser("dashboard", parents=[common], help="render the dashboard, or publish it to Telegram")
     p.add_argument("--format", default="text", choices=("telegram", "md", "text"))
-    p.add_argument("--publish", action="store_true")
+    p.add_argument("--publish", action="store_true", help="post it, through `hermes field-notes publish`")
+    p.add_argument("--status", action="store_true", help="ask Hermes for a bot token and a chat; prints no values")
     p.add_argument("--force", action="store_true", help="edit the message even if nothing changed")
     p.add_argument("--refresh", action="store_true",
                    help="ask GitHub for the latest release now, ignoring upstream.check_hours")

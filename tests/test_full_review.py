@@ -3,6 +3,7 @@ hand-written index, broken patch notes, publishing, git paths, state, installers
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -11,7 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _helpers import SCRIPTS, SKILL, HomeCase, fn, note_text
+from _helpers import (REPO, SCRIPTS, SKILL, HomeCase, fn, hermes_field_notes, inside_hermes, note_text,
+                      run_hermes_here)
 
 TOKEN = "123456789:" + "A" * 35
 GITHUB = "ghp_" + "a" * 36
@@ -22,9 +24,10 @@ class FakeApi:
     """Bot API stand-in: `answers` maps a method to an exception to raise."""
 
     def __init__(self, **answers):
-        self.calls, self.answers, self.on_call = [], answers, None
+        self.calls, self.answers, self.on_call, self.tokens = [], answers, None, []
 
     def __call__(self, token, timeout=20):  # stands in for the BotApi class too
+        self.tokens.append(token)
         return self
 
     def call(self, method, payload):
@@ -37,6 +40,14 @@ class FakeApi:
 
     def methods(self):
         return [m for m, _ in self.calls]
+
+
+@contextlib.contextmanager
+def ticking(home, api, token=TOKEN, chat=""):
+    """Hermes and its plugin in this process, with *api* in place of Telegram."""
+    with inside_hermes(home, token, chat), mock.patch.object(fn, "run_hermes", run_hermes_here), \
+            mock.patch.object(fn, "BotApi", api):
+        yield
 
 
 class Case(HomeCase):
@@ -226,10 +237,9 @@ class SecretTest(Case):
         self.write_patch("2026-12-01-leaky", "a.py", ["MARK"], patch_what="Sends to the bot, see the body",
                          patch_short="Private label", patch_script=f"fix.py --token={GITHUB}",
                          upstream="https://example.com/issues/7")
-        os.environ["TELEGRAM_BOT_TOKEN"] = TOKEN
         self.config(dashboard={"enabled": True, "chat_id": "-1001"})
         api = FakeApi()
-        with mock.patch.object(fn, "BotApi", api):
+        with ticking(self.home, api):
             alerts = self.run_cli("tick")[1]
             (self.core / "a.py").write_text("gone\n", encoding="utf-8")
             alerts += self.run_cli("tick")[1]
@@ -251,13 +261,12 @@ class SecretTest(Case):
 class ConfigTypeTest(Case):
     def test_a_quoted_false_stops_before_any_request(self):
         self.make_core(files={"a.py": "x\n"})
-        os.environ.update(TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_HOME_CHANNEL="-1001")
         os.environ.pop("FIELDNOTES_OFFLINE")
         for section, key in (("dashboard", "enabled"), ("dashboard", "pin"), ("upstream", "check")):
             with self.subTest(key=key):
                 self.config(**{section: {key: "false"}})
                 api, github = FakeApi(), mock.Mock(return_value=[])
-                with mock.patch.object(fn, "BotApi", api), mock.patch.object(fn, "GITHUB_GET", github):
+                with ticking(self.home, api, chat="-1001"), mock.patch.object(fn, "GITHUB_GET", github):
                     code, out, err = self.run_cli("tick")
                 self.assertEqual((code, api.calls, github.call_count), (1, [], 0))
                 self.assertIn(f"{section}.{key} must be true or false", err)
@@ -366,12 +375,15 @@ class PublishTest(Case):
     def setUp(self):
         super().setUp()
         self.make_core(files={"a.py": "x\n"}, git=True)
-        os.environ["TELEGRAM_BOT_TOKEN"] = TOKEN
+        self.token = TOKEN
         self.config(dashboard={"enabled": True, "chat_id": "-1001"})
 
     def publish(self, api, *argv):
-        with mock.patch.object(fn, "BotApi", api):
-            return self.run_cli("dashboard", "--publish", *argv)
+        """`fieldnotes.py dashboard --publish` as Hermes runs it."""
+        with ticking(self.home, api, self.token):
+            code, out, err = hermes_field_notes("publish", *argv)
+        self.assertEqual(api.tokens[-1:], [self.token])
+        return code, out, err
 
     def entry(self):
         state = json.loads((self.home / "cache" / "field-notes-state.json").read_text(encoding="utf-8"))
@@ -392,11 +404,11 @@ class PublishTest(Case):
     def test_another_bot_answers_for_itself(self):
         kicked = fn.TelegramError("Forbidden: bot was kicked", 403)
         self.assertEqual(self.publish(FakeApi())[0], 0)
-        os.environ["TELEGRAM_BOT_TOKEN"] = "987654321:" + "B" * 35
+        self.token = "987654321:" + "B" * 35
         code, _, err = self.publish(FakeApi(sendMessage=kicked))          # not the first bot's success
         self.assertEqual(code, 1)
         self.assertIn("not published", err)
-        os.environ["TELEGRAM_BOT_TOKEN"] = TOKEN
+        self.token = TOKEN
         self.assertEqual(self.publish(FakeApi(), "--force")[0], 0)        # nor the second one's failure
 
     def test_no_answer_is_a_failure_too(self):
@@ -432,7 +444,7 @@ class PublishTest(Case):
         self.assertEqual(self.entry()["message_id"], first)
 
     def test_publishing_does_not_swallow_the_update_alert(self):
-        with mock.patch.object(fn, "BotApi", FakeApi()):
+        with ticking(self.home, FakeApi()):
             self.run_cli("tick")
             self.commit("release", {"b.py": "n\n"}, tag="v0.21.6")
             self.run_cli("dashboard", "--publish")
@@ -586,13 +598,13 @@ class InstallerTest(Case):
 
     def test_example_has_only_settings_that_exist(self):
         example = json.loads((SKILL / "examples" / "field-notes.example.json").read_text(encoding="utf-8"))
-        source = (SCRIPTS / "fieldnotes.py").read_text(encoding="utf-8")
+        source = "".join(path.read_text(encoding="utf-8") for path in (
+            SCRIPTS / "fieldnotes.py", SCRIPTS / "fieldnotes-watch.py", REPO / "command.py"))
         for section, value in example.items():
             for key in value if isinstance(value, dict) else ():
                 with self.subTest(setting=f"{section}.{key}"):
                     self.assertIn(key, fn.DEFAULTS[section])
-                    used = source.count(f'"{key}"') + (SCRIPTS / "fieldnotes-watch.py").read_text("utf-8").count(f'"{key}"')
-                    self.assertGreater(used, 1)                          # more than its default
+                    self.assertGreater(source.count(f'"{key}"'), 1)                          # more than its default
 
 
 class SearchTest(Case):
