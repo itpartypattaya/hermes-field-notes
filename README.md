@@ -2,7 +2,7 @@
 
 [![Hermes Agent: Plugin](https://img.shields.io/badge/Hermes%20Agent-Plugin-purple)](https://github.com/NousResearch/hermes-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Hermes: v0.21+](https://img.shields.io/badge/Hermes-v0.21%2B-green)](#install)
+[![Hermes: v0.21.6+](https://img.shields.io/badge/Hermes-v0.21.6%2B-green)](#install)
 [![Tests](https://github.com/itpartypattaya/hermes-field-notes/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-field-notes/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-field-notes)](https://github.com/itpartypattaya/hermes-field-notes/releases/latest)
 
@@ -51,36 +51,38 @@ The skill never edits the core and never runs patch scripts: it records, verifie
 
 ## Install
 
-As a regular skill (recommended — the agent finds it by its description):
-
-```bash
-hermes skills install itpartypattaya/hermes-field-notes/skills/hermes-field-notes
-```
-
-Or as a plugin (installed disabled; enable it, the skill is then namespaced):
+As a plugin (installed disabled, so enable it). It brings the skill and the `hermes field-notes` command
+that publishes the pinned dashboard:
 
 ```bash
 hermes plugins install itpartypattaya/hermes-field-notes
 hermes plugins enable hermes-field-notes
 ```
 
-Then set up the store and config, and check the result (after a plugin install the scripts live in
-`~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/` instead):
+Or the skill alone, without the pinned dashboard. Notes, patch checks and alerts work the same; only say where the
+alerts go, `install_cron.py --deliver telegram`, because the skill alone cannot ask Hermes for the home channel:
 
 ```bash
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install.py
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install.py --check
+hermes skills install itpartypattaya/hermes-field-notes/skills/hermes-field-notes
+```
+
+Then set up the store and config, and check the result (for the skill alone the scripts live in
+`~/.hermes/skills/hermes-field-notes/scripts/` instead):
+
+```bash
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install.py
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install.py --check
 ```
 
 Optional hourly watch and dashboard — edit `~/.hermes/field-notes.json` first
 (`dashboard.enabled`, `chat_id`, `thread_id`, `language`, `timezone`), then:
 
 ```bash
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py --dry-run
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install_cron.py --dry-run
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install_cron.py
 ```
 
-Requirements: Hermes Agent ≥ 0.21 (scripts checked against 1.0.8, pitfalls against 0.22.0), Python 3.11+, standard library only.
+Requirements: Hermes Agent ≥ 0.21.6 (scripts checked against 1.1.2, pitfalls against 0.22.0), Python 3.11+, standard library only.
 Patch checks need the core as a directory; `drift` additionally needs it to be a git checkout, and
 `origin/main` in it to tell your commits from Hermes' own on a build from `main`.
 
@@ -90,7 +92,7 @@ Ask the agent in plain words: "what do we know about this error?", "write this d
 patches survive the update?", "show the dashboard". Or run the script yourself:
 
 ```bash
-FN=~/.hermes/skills/hermes-field-notes/scripts/fieldnotes.py
+FN=~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/fieldnotes.py
 python3 $FN search "no_agent" "silent"
 python3 $FN new cron-linger --area cron --title "Cron worker does not start without linger"
 python3 $FN new quota-auth --type patch --area gateway --title "429 shown as an auth error"
@@ -156,7 +158,8 @@ false green. Details: [`note-format.md`](skills/hermes-field-notes/references/no
 - `--read-only` on `doctor`, `patches`, `drift`, `lint`, `dashboard --format` guarantees no writes
   and no network; `tick` (the cron entry point) refuses it.
 - Network: the Telegram Bot API, only when the dashboard is enabled and only to the chat you set
-  (the bot token is read from the environment or `$HERMES_HOME/.env` and never printed); and the
+  (Hermes hands the bot token to the plugin's `hermes field-notes` command; the scripts never see it,
+  read no `.env` and take no token from the environment); and the
   public GitHub API, without credentials, a few requests every 12 hours to compare your core with
   the latest release (`upstream.check: false` turns off only these GitHub requests).
 - What goes to Telegram is masked for obvious secrets; a patch note that holds one appears there by its
@@ -164,7 +167,7 @@ false green. Details: [`note-format.md`](skills/hermes-field-notes/references/no
 - Writes: the notes store, `$HERMES_HOME/cache/field-notes-state.json`, the cron script copy in
   `$HERMES_HOME/scripts/`, and the cron job if you run `install_cron.py`. The core is only read.
   Without a dashboard chat, `install_cron.py` sends the job's alerts to the Telegram home channel
-  when `TELEGRAM_HOME_CHANNEL` is set (read from the environment or `$HERMES_HOME/.env`), else to
+  when Hermes has one for this agent, else to
   `local`, where nobody reads them.
 
 ## Contributing a pitfall

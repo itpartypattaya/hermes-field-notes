@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import importlib.util
 import io
@@ -12,30 +13,66 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[1]
-# Public repo: <repo>/skills/hermes-field-notes; an agent's own copy keeps tests inside the skill folder.
-SKILL = REPO if (REPO / "SKILL.md").is_file() else REPO / "skills" / "hermes-field-notes"
+SKILL = REPO / "skills" / "hermes-field-notes"
 SCRIPTS = SKILL / "scripts"
 
 
-def load(name, filename):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
+def load(name, filename, folder=SCRIPTS):
+    spec = importlib.util.spec_from_file_location(name, folder / filename)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
 fn = load("fieldnotes", "fieldnotes.py")
+command = load("field_notes_command", "command.py", REPO)
 
 ENV_KEYS = ("HERMES_HOME", "FIELDNOTES_STORE_DIR", "FIELD_NOTES_DIR", "FIELDNOTES_CONFIG", "FIELDNOTES_HERMES_ROOT",
             "FIELDNOTES_TIMEZONE", "FIELDNOTES_LANGUAGE", "FIELDNOTES_NOW", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_HOME_CHANNEL", "TELEGRAM_HOME_CHANNEL_THREAD_ID", "FIELDNOTES_SCRIPT",
             "FIELDNOTES_OFFLINE")
+
+@contextlib.contextmanager
+def inside_hermes(home, token, chat=""):
+    """What `hermes field-notes` sees: the home of the agent, its secrets and its home channel."""
+    channel = types.SimpleNamespace(chat_id=chat, thread_id=None) if chat else None
+    config = types.SimpleNamespace(get_home_channel=lambda platform: channel)
+    modules = {"agent": types.ModuleType("agent"), "gateway": types.ModuleType("gateway"),
+               "agent.secret_scope": types.SimpleNamespace(
+                   build_profile_secret_scope=lambda home: {"TELEGRAM_BOT_TOKEN": token}),
+               "gateway.config": types.SimpleNamespace(Platform=types.SimpleNamespace(TELEGRAM="telegram"),
+                                                       load_gateway_config=lambda: config),
+               "hermes_constants": types.SimpleNamespace(get_hermes_home=lambda: home)}
+    with mock.patch.dict(sys.modules, modules), mock.patch.object(command, "_fieldnotes", lambda: fn):
+        yield
+
+
+def hermes_field_notes(*argv):
+    """Run the command of the plugin in this process: (exit code, stdout, stderr)."""
+    parser = argparse.ArgumentParser()
+    command.setup(parser)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            command.run(parser.parse_args(list(argv)))
+        except SystemExit as exc:
+            code = exc.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def run_hermes_here(ctx, *argv, timeout=None):
+    """Takes the place of `fn.run_hermes`: the same command without a second process."""
+    code, out, err = hermes_field_notes(*argv, "--home", str(ctx.home), *ctx.passed)
+    return code, out, err.strip()
+
 
 PYPROJECT = '[project]\nname = "hermes-agent"\nversion = "{v}"\n'
 
@@ -69,6 +106,12 @@ class HomeCase(unittest.TestCase):
         self.home = self.tmp / "hermes"
         self.home.mkdir()
         os.environ["HERMES_HOME"] = str(self.home)
+        # git stays reachable; a real `hermes` of this machine must not answer for the stand-in
+        path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        os.environ["PATH"] = os.pathsep.join(
+            d for d in path.split(os.pathsep)
+            if not any(os.path.exists(os.path.join(d, "hermes" + ext)) for ext in ("", ".exe", ".cmd", ".bat")))
         os.environ["FIELDNOTES_OFFLINE"] = "1"  # no GitHub calls unless a test opts in with a fake
         self.store = self.home / "field-notes"
         (self.store / "notes").mkdir(parents=True)

@@ -1,10 +1,10 @@
 ---
 name: hermes-field-notes
 description: "Record Hermes bugs and pitfalls; check local core patches."
-version: 1.4.0
+version: 1.5.0
 author: "Anton Vaskov (itpartypattaya), https://t.me/passone"
 license: MIT
-compatibility: Hermes Agent >= 0.21 (scripts checked against 1.0.8, pitfalls against 0.22.0)
+compatibility: Hermes Agent >= 0.21.6 (scripts checked against 1.1.2, pitfalls against 0.22.0)
 allowed-tools: terminal read_file write_file patch
 tags: [debugging, pitfalls, patches, hermes-update, knowledge, dashboard]
 ---
@@ -38,7 +38,8 @@ scripts — it records, verifies and reminds.
   (`$HERMES_HOME/field-notes/`), the config `$HERMES_HOME/field-notes.json`, and copies the cron
   script. `--check` verifies an existing setup and changes nothing.
 - Optional hourly watch + dashboard: `scripts/install_cron.py` (it re-runs itself with Hermes' own Python, see
-  `references/after-update.md`). The dashboard uses the agent's own Telegram bot.
+  `references/after-update.md`). The dashboard uses the agent's own Telegram bot and
+  needs the plugin, not the skill alone: `hermes field-notes publish` posts it, the scripts only start it.
 
 ## How to Run
 

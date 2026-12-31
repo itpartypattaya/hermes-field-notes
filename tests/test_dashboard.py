@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
 import unittest
 import urllib.error
+from unittest import mock
 
-from _helpers import HomeCase, fn, remove_tree
+from _helpers import HomeCase, fn, inside_hermes, run_hermes_here, remove_tree
 
 TOKEN = "123456789:" + "A" * 35
 
@@ -178,6 +181,29 @@ class UpstreamTest(HomeCase):
         self.assertEqual([e["kind"] for e in events], ["new_release"])
         self.assertTrue(fn.format_events(ctx, state, events)[0].startswith("🆕 Hermes 0.22.0 released"))
 
+    def test_a_release_found_by_a_killed_publication_is_told_by_the_next_check(self):
+        class Killed(BaseException):
+            pass
+        self.run_cli("tick")
+        self.releases.insert(0, {"tag_name": "v2026.10.6", "name": "Hermes Agent v0.22.0 (v2026.10.6)",
+                                 "prerelease": False, "published_at": "2026-10-06T00:00:00Z"})
+        api = mock.Mock(call=mock.Mock(side_effect=Killed))
+        with mock.patch.object(fn, "BotApi", lambda token: api), self.assertRaises(Killed):
+            fn.publish_dashboard(self.ctx(), fn.Target(TOKEN, "-1001", ""), refresh=True)
+        self.assertIn("🆕 Hermes 0.22.0 released", self.run_cli("tick")[1])
+        self.assertEqual(self.run_cli("tick")[1], "")
+
+    def test_a_release_found_by_hand_is_told_once(self):
+        self.run_cli("tick")
+        self.releases.insert(0, {"tag_name": "v2026.10.6", "name": "Hermes Agent v0.22.0 (v2026.10.6)",
+                                 "prerelease": False, "published_at": "2026-10-06T00:00:00Z"})
+        api = mock.Mock(call=mock.Mock(return_value={"message_id": 1}))
+        out = io.StringIO()
+        with mock.patch.object(fn, "BotApi", lambda token: api), contextlib.redirect_stdout(out):
+            fn.publish_dashboard(self.ctx(), fn.Target(TOKEN, "-1001", ""), refresh=True)
+        self.assertIn("🆕 Hermes 0.22.0 released", out.getvalue())
+        self.assertEqual(self.run_cli("tick")[1], "")
+
     def test_error_keeps_last_answer_and_read_only_skips_network(self):
         ctx = self.ctx()
         state = fn.load_state(ctx)
@@ -241,7 +267,6 @@ class PublishTest(HomeCase):
         super().setUp()
         self.make_core(files={"a.py": "MARK"})
         self.write_patch("2026-01-01-ok", "a.py", ["MARK"])
-        os.environ["TELEGRAM_BOT_TOKEN"] = TOKEN
         (self.home / "field-notes.json").write_text(json.dumps(
             {"dashboard": {"enabled": True, "chat_id": "-1001234567890", "thread_id": "42", "freshness_hours": 6}}),
             encoding="utf-8")
@@ -257,7 +282,9 @@ class PublishTest(HomeCase):
         return next(iter(self.state["dashboard"].values()))
 
     def publish(self, api, text="t", digest="h1", force=False):
-        return fn.publish(self.ctx_, self.state, text, digest, api, self.save, force=force)
+        d = self.ctx_.cfg["dashboard"]
+        target = fn.Target(TOKEN, str(d["chat_id"]), str(d["thread_id"]))
+        return fn.publish(self.ctx_, self.state, text, digest, api, target, self.save, force=force)
 
     def at(self, iso_time):
         os.environ["FIELDNOTES_NOW"] = iso_time
@@ -382,14 +409,6 @@ class PublishTest(HomeCase):
         self.assertNotIn("message_thread_id", api.calls[0][1])   # explicit chat does not inherit a thread
         self.assertEqual(len(self.state["dashboard"]), 2)
 
-    def test_home_channel_fallback_and_env_file(self):
-        (self.home / "field-notes.json").write_text(json.dumps({"dashboard": {"enabled": True}}), encoding="utf-8")
-        os.environ.pop("TELEGRAM_BOT_TOKEN")
-        (self.home / ".env").write_text(f'TELEGRAM_BOT_TOKEN="{TOKEN}"\nTELEGRAM_HOME_CHANNEL=-1005555555555\n'
-                                        "TELEGRAM_HOME_CHANNEL_THREAD_ID=7  # topic\n", encoding="utf-8")
-        token, chat, thread = fn.dashboard_target(self.ctx())
-        self.assertEqual((token, chat, thread), (TOKEN, "-1005555555555", "7"))
-
     def test_bot_api_masks_token(self):
         api = fn.BotApi(TOKEN)
         self.assertEqual(api._mask(f"bad url https://api.telegram.org/bot{TOKEN}/x"),
@@ -422,9 +441,10 @@ class TickTest(HomeCase):
         self.make_core(files={"a.py": "MARK"})
         (self.home / "field-notes.json").write_text(json.dumps({"dashboard": {"enabled": True, "chat_id": "-1001"}}),
                                                     encoding="utf-8")
-        _, out1, _ = self.run_cli("tick")
-        _, out2, _ = self.run_cli("tick")
-        self.assertIn("no bot token or chat id", out1)
+        with inside_hermes(self.home, None), mock.patch.object(fn, "run_hermes", run_hermes_here):
+            _, out1, _ = self.run_cli("tick")
+            _, out2, _ = self.run_cli("tick")
+        self.assertIn("no TELEGRAM_BOT_TOKEN", out1)
         self.assertEqual(out2, "")
 
 

@@ -2,7 +2,7 @@
 
 [![Hermes Agent: Plugin](https://img.shields.io/badge/Hermes%20Agent-Plugin-purple)](https://github.com/NousResearch/hermes-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Hermes: v0.21+](https://img.shields.io/badge/Hermes-v0.21%2B-green)](#установка)
+[![Hermes: v0.21.6+](https://img.shields.io/badge/Hermes-v0.21.6%2B-green)](#установка)
 [![Tests](https://github.com/itpartypattaya/hermes-field-notes/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-field-notes/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-field-notes)](https://github.com/itpartypattaya/hermes-field-notes/releases/latest)
 
@@ -52,36 +52,38 @@ Hermes с проверкой после каждого `hermes update` и, по 
 
 ## Установка
 
-Как обычный скилл (рекомендуется — агент находит его по описанию):
-
-```bash
-hermes skills install itpartypattaya/hermes-field-notes/skills/hermes-field-notes
-```
-
-Или как плагин (ставится выключенным; после включения имя скилла получает префикс плагина):
+Плагином (ставится выключенным, поэтому его надо включить). В нём и скилл, и команда `hermes field-notes`,
+которая публикует закреплённый дашборд:
 
 ```bash
 hermes plugins install itpartypattaya/hermes-field-notes
 hermes plugins enable hermes-field-notes
 ```
 
-Затем хранилище и конфиг, и проверка (после установки плагином скрипты лежат в
-`~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/`):
+Или один скилл, без закреплённого дашборда. Заметки, проверка патчей и алерты работают так же, только адрес алертов
+укажите сами: `install_cron.py --deliver telegram`. Спросить у Hermes домашний канал один скилл не может:
 
 ```bash
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install.py
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install.py --check
+hermes skills install itpartypattaya/hermes-field-notes/skills/hermes-field-notes
+```
+
+Затем хранилище и конфиг, и проверка (у скилла без плагина скрипты лежат в
+`~/.hermes/skills/hermes-field-notes/scripts/`):
+
+```bash
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install.py
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install.py --check
 ```
 
 Ежечасная проверка и дашборд — сначала поправьте `~/.hermes/field-notes.json`
 (`dashboard.enabled`, `chat_id`, `thread_id`, `language: "ru"`, `timezone`), затем:
 
 ```bash
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py --dry-run
-python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install_cron.py --dry-run
+python3 ~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/install_cron.py
 ```
 
-Нужно: Hermes Agent ≥ 0.21 (скрипты проверены на 1.0.8, грабли — на 0.22.0), Python 3.11+, только стандартная библиотека.
+Нужно: Hermes Agent ≥ 0.21.6 (скрипты проверены на 1.1.2, грабли — на 0.22.0), Python 3.11+, только стандартная библиотека.
 Для проверки патчей ядро должно лежать каталогом; для `drift` — ещё и быть git-чекаутом,
 а на сборке из `main` — с веткой `origin/main` внутри, иначе свои коммиты не отличить от коммитов Hermes.
 
@@ -91,7 +93,7 @@ python3 ~/.hermes/skills/hermes-field-notes/scripts/install_cron.py
 «покажи дашборд». Или запускайте скрипт сами:
 
 ```bash
-FN=~/.hermes/skills/hermes-field-notes/scripts/fieldnotes.py
+FN=~/.hermes/plugins/hermes-field-notes/skills/hermes-field-notes/scripts/fieldnotes.py
 python3 $FN search "no_agent" "silent"
 python3 $FN new cron-linger --area cron --title "Cron-воркер не стартует без linger"
 python3 $FN new quota-auth --type patch --area gateway --title "429 показывается как ошибка авторизации"
@@ -120,7 +122,8 @@ python3 $FN dashboard --format md
 
 - Заметки остаются на вашей машине (`$HERMES_HOME/field-notes/`), никуда не выгружаются.
 - Сеть — Telegram Bot API, только при включённом дашборде и только в заданный чат (токен бота
-  берётся из окружения или `$HERMES_HOME/.env` и нигде не печатается), и публичный GitHub API без
+  Hermes отдаёт команде плагина `hermes field-notes`; скрипты его не видят, `.env` не читают и из
+  окружения токен не берут), и публичный GitHub API без
   ключей: пара запросов раз в 12 часов, чтобы сравнить ядро с последним релизом (`upstream.check: false`
   выключает только эти запросы к GitHub).
 - В тексте для Telegram маскируется то, что похоже на секреты; заметка-патч с секретом видна там только по id,

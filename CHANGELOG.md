@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.0 — 2026-12-31
+
+**The bot token stays inside Hermes** (rule 11 of the Hermes plugin catalog).
+
+- **The package is a native plugin now** (`plugin.yaml` instead of `plugin.json`) with one command,
+  `hermes field-notes publish`. It posts, edits and pins the dashboard with the token Hermes hands it. The
+  scripts read no `.env` and take no Telegram value from the environment; setup checks ask
+  `hermes field-notes status`, which prints no values.
+- **What to do:** the pinned dashboard needs the plugin enabled. If you installed the skill alone, install the
+  plugin; everything else works without it. The message, its id and `field-notes.json` stay as they are.
+- **`dashboard.bot_token_env`** is `TELEGRAM_BOT_TOKEN` or `FIELDNOTES_BOT_TOKEN`. Another name is refused, and so
+  is a value that is not a bot token: before, the key of another service named there by mistake went to Telegram.
+- **The chat of another agent is never taken.** Hermes answers for the agent whose home is checked, also after
+  `hermes profile use`. The home channel from `config.yaml` works too.
+- **A broken or hanging Hermes costs the dashboard, not the alerts.** What the check found is saved first, and
+  Hermes gets only the time that is left before `watch.timeout_sec`.
+- **`install_cron.py` makes no job that tells nobody.** When it cannot ask Hermes for the home channel, it wants
+  `--deliver`. With the skill alone that is always so, unless `dashboard.chat_id` is set.
+- A new release found by a publication that was killed is told by the next check.
+- Hermes 0.21.6 or newer.
+
 ## 1.4.0 — 2026-12-24
 
 Fixes from a full review of 1.3.1. The core version was checked on the release tags 0.21.6–1.0.8.

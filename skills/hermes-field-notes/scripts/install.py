@@ -20,7 +20,6 @@ import argparse  # noqa: E402
 import filecmp  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
-import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -100,14 +99,21 @@ def check(home, rep):
         _dry_run(home, rep)
     dash = cfg.get("dashboard") or {}
     if dash.get("enabled"):
-        token_env = str(dash.get("bot_token_env") or "TELEGRAM_BOT_TOKEN")
-        has_token = bool(os.environ.get(token_env)) or _env_file_has(home, token_env)
-        has_chat = bool(dash.get("chat_id")) or _env_file_has(home, "TELEGRAM_HOME_CHANNEL") \
-            or bool(os.environ.get("TELEGRAM_HOME_CHANNEL"))
-        if has_token and has_chat:
-            rep.ok("dashboard: bot token and chat are configured")
-        else:
-            rep.bad(f"dashboard enabled but {'no ' + token_env if not has_token else 'no chat_id'}")
+        _dashboard(home, rep)
+
+
+def _dashboard(home, rep):
+    """Only Hermes knows the token, so it is asked: `hermes field-notes status` answers without values."""
+    proc = _fieldnotes(home, "dashboard", "--status")
+    if proc.returncode:
+        said = (proc.stderr or "").strip().splitlines()
+        rep.bad(f"dashboard enabled, but {said[-1].removeprefix('fieldnotes: ') if said else 'Hermes did not answer'}")
+        return
+    has = json.loads(proc.stdout)
+    if has["token"] and has["chat"]:
+        rep.ok("dashboard: bot token and chat are configured")
+    else:
+        rep.bad(f"dashboard enabled but {'no chat_id' if has['token'] else 'no ' + has['token_env']}")
 
 
 def _dry_run(home, rep):
@@ -129,27 +135,6 @@ def _dry_run(home, rep):
     if errors:
         more = f"; and {len(errors) - 3} more" if len(errors) > 3 else ""
         rep.warn(f"errors in the notes: {'; '.join(errors[:3])}{more} — fix them, see `fieldnotes.py lint`")
-
-
-def _env_file_has(home, name):
-    """NAME has a non-empty value in $HERMES_HOME/.env — read the way fieldnotes.py reads it
-    (`export NAME=…`, spaces around `=`, quotes)."""
-    try:
-        lines = (home / ".env").read_text(encoding="utf-8-sig").splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
-        if not m or m.group(1) != name:
-            continue
-        raw = m.group(2).strip()
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-            raw = raw[1:-1]
-        else:
-            raw = re.sub(r"\s+#.*$", "", raw)
-        if raw.strip():
-            return True
-    return False
 
 
 def install(home, rep):

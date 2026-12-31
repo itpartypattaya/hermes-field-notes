@@ -1,0 +1,24 @@
+name: hermes-field-notes
+version: 1.5.0
+manifest_version: 2
+api_version: 1
+label: "Hermes Field Notes"
+description: >
+  Field notes for a Hermes install: pitfalls with root cause, local core patches checked after every
+  update, and a pinned Telegram dashboard. The plugin adds the skill and one command, hermes field-notes,
+  which posts, edits and pins the dashboard message with the bot token Hermes holds; no tools, no hooks.
+  Network: api.telegram.org, only for an enabled dashboard and only to its chat; api.github.com without
+  credentials.
+author: itpartypattaya
+license: MIT
+homepage: https://github.com/itpartypattaya/hermes-field-notes
+tags: [debugging, pitfalls, patches, hermes-update, dashboard]
+requires_hermes: ">=0.21.6"
+# Optional: everything but the pinned dashboard works without a bot.
+optional_env:
+  - name: TELEGRAM_BOT_TOKEN
+    description: "The Telegram bot of this agent. Used only to post, edit and pin the dashboard message."
+    secret: true
+  - name: FIELDNOTES_BOT_TOKEN
+    description: "Optional: another bot for the dashboard (\"bot_token_env\": \"FIELDNOTES_BOT_TOKEN\" in field-notes.json)."
+    secret: true
