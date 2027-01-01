@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 — 2027-01-01
 
 - **A new Hermes release is told again.** Hermes publishes a canary build almost every day, and after about ten of
   them the last full release fell out of the page this plugin read: the dashboard lost the line about it, and the
