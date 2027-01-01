@@ -43,7 +43,7 @@ import urllib.request  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import NamedTuple  # noqa: E402
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 SCHEMA_VERSION = 1
 SKILL_DIR = Path(__file__).resolve().parents[1]
 ASSETS = SKILL_DIR / "assets"
@@ -71,7 +71,7 @@ DEFAULTS = {
     "drift": {"ignore_globs": ["**/__pycache__/**", "*.pyc", "*.orig", "*.rej", "*.bak", "*.bak-*",
                                "*.pre-*"]},
     "dashboard": {"enabled": False, "chat_id": "", "thread_id": "", "pin": True,
-                  "bot_token_env": "TELEGRAM_BOT_TOKEN", "freshness_hours": 6},
+                  "bot_token_env": "TELEGRAM_BOT_TOKEN", "freshness_hours": 6, "memory": False},
     "alerts": {"repeat_hours": 24},
     "watch": {"timeout_sec": 180},
     "upstream": {"check": True, "repo": "NousResearch/hermes-agent", "branch": "main", "check_hours": 12},
@@ -164,7 +164,7 @@ def _merge(base, extra):
 
 def _config_problems(cfg):
     """Values of a wrong JSON type, each with its path. A string is never read as a switch: "false" is
-    true in Python, and `enabled`, `pin` and `check` decide what leaves this machine."""
+    true in Python, and `enabled`, `pin`, `memory` and `check` decide what leaves this machine."""
     out = []
     for section in ("drift", "dashboard", "alerts", "watch", "upstream"):
         if not isinstance(cfg.get(section), (dict, type(None))):
@@ -175,7 +175,7 @@ def _config_problems(cfg):
         values = cfg.get(section)
         return values.get(key, ...) if isinstance(values, dict) else ...
 
-    for path in ("dashboard.enabled", "dashboard.pin", "upstream.check"):
+    for path in ("dashboard.enabled", "dashboard.pin", "dashboard.memory", "upstream.check"):
         if got(path) is not ... and not isinstance(got(path), bool):
             out.append(f"{path} must be true or false without quotes, not {json.dumps(got(path), ensure_ascii=False)}")
     for path in ("dashboard.freshness_hours", "alerts.repeat_hours", "watch.timeout_sec", "upstream.check_hours"):
@@ -342,6 +342,13 @@ def _is_dict(value, **fields):
     return isinstance(value, dict) and all(isinstance(value[k], t) for k, t in fields.items() if k in value)
 
 
+def _memory_numbers(value):
+    """Are these the two numbers of the memory line: whole (True is not one), none below zero, no more new facts
+    than facts?"""
+    current, new = value.get("current"), value.get("new_7d")
+    return type(current) is int and type(new) is int and 0 <= new <= current
+
+
 _NONE = type(None)
 _STATE_SHAPES = {
     "core": lambda v: _is_dict(v, history=list) and all(isinstance(h, dict) for h in v.get("history", [])),
@@ -351,6 +358,8 @@ _STATE_SHAPES = {
     "upstream": lambda v: v is None or (_is_dict(v, info=(dict, _NONE))
                                         and _is_dict(v.get("info") or {}, latest=(dict, _NONE))),
     "pending": lambda v: v is None or (isinstance(v, list) and all(isinstance(line, str) for line in v)),
+    "memory": lambda v: _is_dict(v, problem=(str, _NONE)) and ("at" not in v or (
+        isinstance(v["at"], str) and parse_ts(v["at"]) is not None and _memory_numbers(v))),
 }
 
 
@@ -1470,7 +1479,7 @@ STRINGS = {
         "rel_same": "Latest release: you have it ✅", "rel_newer": "Newer than the latest release {v} ({d})",
         "rel_older": "🆕 New release: {v} ({d}) — you are on {mine}",
         "rel_diverged": "Branch differs from release {v} ({d})",
-        "main_behind": "main has moved on by {n} {w} since your build", "w_commit": ("commit", "commits", "commits"),
+        "main_behind": "main has moved on by {n} {w} since your build", "w_commit": ("commit", "commits"),
         "main_same": "Same commit as current main",
         "up_error": "Could not check for updates ({err})",
         "drift": "⚠️ {n} core file(s) edited without a patch note — those edits vanish on the next update",
@@ -1489,6 +1498,7 @@ STRINGS = {
         "r_bad_checks": "its check description is broken", "r_bad_note": "its note is broken (fieldnotes lint)", "r_unreadable": "file cannot be read",
         "notes": "📒 Notes: {n}", "n_new": "+{n} this month", "n_stale": "re-check after the update: {n}",
         "n_unc": "unconfirmed: {n}",
+        "memory": "🧠 Memory: {n} {w}", "w_fact": ("fact", "facts"), "m_new": "new this week: {n}",
         "legend": "✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided",
         "footer": "Checked {when} · refreshed hourly", "footer_lint": " · ⚠️ errors in notes: {n} (fieldnotes lint)",
         "ago_days": "{n} d ago", "ago_today": "today", "ago_1": "yesterday", "tz_note": " (UTC)",
@@ -1542,6 +1552,7 @@ STRINGS = {
         "r_bad_checks": "ошибка в описании проверки", "r_bad_note": "ошибка в самой заметке (fieldnotes lint)", "r_unreadable": "файл не читается",
         "notes": "📒 Заметки: {n}", "n_new": "+{n} за месяц", "n_stale": "перепроверить после обновления: {n}",
         "n_unc": "не подтверждено: {n}",
+        "memory": "🧠 Память: {n} {w}", "w_fact": ("факт", "факта", "фактов"), "m_new": "новых за неделю: {n}",
         "legend": "✅ работает · ❌ слетел после обновления · ⬆️ исправлено в самом Hermes · ❔ проверка не уверена",
         "footer": "Проверено {when} · обновляется каждый час", "footer_lint": " · ⚠️ ошибок в заметках: {n} (fieldnotes lint)",
         "ago_days": "{n} дн назад", "ago_today": "сегодня", "ago_1": "вчера", "tz_note": " (UTC)",
@@ -1569,6 +1580,40 @@ STRINGS = {
 
 STATUS_ICON = {"OK": "✅", "MISSING": "❌", "UNKNOWN": "❔", "UPSTREAMED": "⬆️", "N/A": "⏸"}
 STATUS_ORDER = {"MISSING": 0, "UNKNOWN": 1, "UPSTREAMED": 2, "OK": 3, "N/A": 4}
+
+
+def _memory_age(entry):
+    """Seconds since the last answer, or None: there was none, or the clock has gone back since."""
+    at = parse_ts(entry.get("at"))
+    age = (now_utc() - at).total_seconds() if at else -1
+    return age if age >= 0 else None
+
+
+def memory_chat(ctx):
+    """Is the memory line on, in a chat that this config names? Never in the home channel: `/sethome` moves that one,
+    and the numbers would then be told to other people."""
+    dashboard = ctx.cfg.get("dashboard") or {}
+    return bool(dashboard.get("memory") and str(dashboard.get("chat_id") or "").strip())
+
+
+def memory_report(ctx, state):
+    """What the dashboard says of the memory: None while it is off, else the numbers that are fresh enough to show and
+    `problem`, why there are none or why the last question failed: for `doctor`, never for the chat."""
+    dashboard = ctx.cfg.get("dashboard") or {}
+    if not dashboard.get("memory"):
+        return None
+    if not memory_chat(ctx):
+        return {"problem": "dashboard.chat_id is empty, and the line is not shown in the home channel"}
+    entry = state.get("memory") or {}
+    age = _memory_age(entry)
+    fresh = {k: entry[k] for k in ("current", "new_7d")} if age is not None and age < MEMORY_KEEP_HOURS * 3600 else {}
+    problem = MEMORY_PROBLEMS.get(entry.get("problem"), entry.get("problem"))
+    if not fresh and not problem:
+        if not dashboard.get("enabled"):
+            problem = "the hourly check asks only while dashboard.enabled is true"
+        else:
+            problem = "no answer yet; the next hourly check asks"
+    return {**fresh, "problem": problem}
 
 
 def build_report(ctx, state, notes, core, results, drift, lint_items, upstream=None):
@@ -1626,6 +1671,7 @@ def build_report(ctx, state, notes, core, results, drift, lint_items, upstream=N
                   "unconfirmed": sum(1 for n in notes if n.status == "needs-verification")},
         "lint": {"errors": sum(1 for i in lint_items if i[0] == "error"),
                  "warnings": sum(1 for i in lint_items if i[0] == "warn")},
+        "memory": memory_report(ctx, state),
     }
 
 
@@ -1657,8 +1703,10 @@ def _issue_ref(url):
 
 
 def _plural(n, forms):
-    """forms = (one, few, many); English uses one/many, Russian all three."""
+    """forms = (one, few, many) in Russian, (one, many) in English, where 21 takes the second."""
     n = abs(int(n))
+    if len(forms) == 2:
+        return forms[n != 1]
     if n % 10 == 1 and n % 100 != 11:
         return forms[0]
     if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
@@ -1788,6 +1836,14 @@ def render(ctx, report, fmt="telegram"):
         parts.append(s["n_unc"].format(n=nt["unconfirmed"]))
     sections.append(bold(esc(s["notes"].format(n=nt["total"]))) + " · " + esc(" · ".join(parts)))
 
+    # 5. memory, one line under it
+    memory, memory_line = report.get("memory") or {}, ""
+    if "current" in memory:
+        memory_line = bold(esc(s["memory"].format(n=_num(memory["current"]), w=_plural(memory["current"], s["w_fact"]))))
+        if memory["new_7d"]:
+            memory_line += " · " + esc(s["m_new"].format(n=_num(memory["new_7d"])))
+        sections[-1] += "\n" + memory_line
+
     legend = esc(s["legend"])
     sections.append(f"<i>{legend}</i>" if tg else (f"_{legend}_" if fmt == "md" else legend))
     content = "\n\n".join(sections)
@@ -1802,10 +1858,12 @@ def render(ctx, report, fmt="telegram"):
     # Telegram allows 4096 characters; fold the longest group if needed
     limit = 4000
     if len(text) > limit:
-        cut = text[:limit]
+        cut = text[:limit - len(memory_line)]
         cut = cut[:cut.rfind("\n")]
         if cut.count("<blockquote") > cut.count("</blockquote>"):
             cut += "</blockquote>"
+        if memory_line and memory_line not in cut:  # the owner asked for it by name, and the end is what gets cut
+            cut += "\n…\n" + memory_line
         text = cut + "\n…\n" + footer
     return text, hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -1865,6 +1923,19 @@ class BotApi:
 TOKEN_NAMES = ("TELEGRAM_BOT_TOKEN", "FIELDNOTES_BOT_TOKEN")
 TOKEN_SHAPE = re.compile(r"\d+:[A-Za-z0-9_-]+")
 PUBLISH_TIMEOUT = 90
+TICK_SHARE = 0.75  # of watch.timeout_sec; a quarter stays for the end of Hermes and for printing
+MEMORY_TIMEOUT = 20
+MEMORY_NEEDS = PUBLISH_TIMEOUT + MEMORY_TIMEOUT + 7  # seconds: the publication keeps its time; 7 to stop a hung Hermes
+MEMORY_ASK_HOURS, MEMORY_KEEP_HOURS = 6, 24
+MEMORY_PROBLEMS = {
+    "no_command": "Hermes has no `holographic stats` command: the holographic memory is not the one in use, or older than 0.63.0",
+    "no_numbers": "there is nothing to count; `hermes holographic stats` says why",
+    "not_started": "cannot run hermes",
+    "no_time": "the check of the core and the notes left no time to ask; raise watch.timeout_sec",
+    "timeout": f"`hermes holographic stats` did not finish in {MEMORY_TIMEOUT} s",
+    "failed": "`hermes holographic stats` failed; run it to see why",
+    "bad_answer": "`hermes holographic stats` gave an answer this version does not know",
+}
 
 
 class Target(NamedTuple):
@@ -1893,11 +1964,12 @@ def _kill_tree(proc):
         proc.communicate(timeout=2)
 
 
-def run_hermes(ctx, *argv, timeout=PUBLISH_TIMEOUT):
-    """`hermes field-notes <argv>` for this home: (exit code, stdout, what went wrong or "").
+def _hermes(ctx, *argv, timeout):
+    """`hermes <argv> --home <this home>`, run for this home: (exit code, stdout, stderr, was it found on PATH).
+    OSError: it did not start. TimeoutExpired: it did not finish, and is stopped with all it started.
 
-    The token stays on that side. The names of Telegram are taken out of the environment, so Hermes answers
-    with what this agent holds and not with what the caller happened to carry."""
+    The names of Telegram are taken out of the environment, so Hermes answers with what this agent holds and not
+    with what the caller happened to carry."""
     home = Path(os.path.abspath(ctx.home))
     of_profile = home.parent.name == "profiles"
     env = {k: v for k, v in os.environ.items() if k not in TOKEN_NAMES and not k.startswith("TELEGRAM_")}
@@ -1909,27 +1981,79 @@ def run_hermes(ctx, *argv, timeout=PUBLISH_TIMEOUT):
         env["PYTHONPATH"] = str(core if core.is_dir() else ctx.hermes_root)
     if not of_profile:  # without it Hermes takes the agent chosen with `hermes profile use`
         command += ["-p", "default"]
-    try:
-        proc = subprocess.Popen([*command, "field-notes", *argv, "--home", str(home), *ctx.passed], env=env,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace", start_new_session=True)
-    except OSError as exc:
-        return EXIT_ERR, "", f"cannot run hermes: {exc}"
+    proc = subprocess.Popen([*command, *argv, "--home", str(home)], env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", errors="replace", start_new_session=True)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
+        raise
+    return proc.returncode, out, err, bool(found)
+
+
+def run_hermes(ctx, *argv, timeout=PUBLISH_TIMEOUT):
+    """`hermes field-notes <argv>` for this home: (exit code, stdout, what went wrong or ""). The token stays on that
+    side."""
+    try:
+        code, out, err, found = _hermes(ctx, "field-notes", *argv, *ctx.passed, timeout=timeout)
+    except OSError as exc:
+        return EXIT_ERR, "", f"cannot run hermes: {exc}"
+    except subprocess.TimeoutExpired:
         return EXIT_ERR, "", f"hermes field-notes did not finish in {timeout:g} s"
-    if proc.returncode == 0:
+    if code == 0:
         return EXIT_OK, out, ""
     if "is not a `hermes` command" in err or "invalid choice: 'field-notes'" in err:
         return EXIT_ERR, "", ("Hermes does not know the field-notes command; install the plugin or run "
                               "`hermes plugins enable hermes-field-notes`")
     said = err.strip().splitlines()
-    problem = said[-1].removeprefix("fieldnotes: ") if said else f"hermes exited with {proc.returncode}"
+    problem = said[-1].removeprefix("fieldnotes: ") if said else f"hermes exited with {code}"
     if not found and "No module named" in problem:
         problem += "; if this is not the Python of Hermes, use that one or add `hermes` to PATH"
-    return proc.returncode, out, mask_secrets(problem)[:300]
+    return code, out, mask_secrets(problem)[:300]
+
+
+def ask_memory(ctx):
+    """How many facts the memory of this agent holds, from `hermes holographic stats` (the holographic memory plugin,
+    0.63.0 or later): {"current", "new_7d"} or {"problem": a key of MEMORY_PROBLEMS}.
+
+    Nothing else of the answer goes on: what Hermes or the plugin wrote to stderr may quote a setting or a fact."""
+    try:
+        code, out, _, _ = _hermes(ctx, "holographic", "stats", timeout=MEMORY_TIMEOUT)
+    except OSError:
+        return {"problem": "not_started"}
+    except subprocess.TimeoutExpired:
+        return {"problem": "timeout"}
+    if code:
+        return {"problem": {2: "no_command", 3: "no_numbers"}.get(code, "failed")}
+    for line in reversed(out.splitlines()):  # Hermes may print lines of its own before the answer
+        try:
+            answer = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(answer, dict) and answer.get("schema_version") == 1 and _memory_numbers(answer):
+            return {k: answer[k] for k in ("current", "new_7d")}
+        break
+    return {"problem": "bad_answer"}
+
+
+def refresh_memory(ctx, state, left):
+    """Ask, unless the last answer is recent or the *left* seconds are too few, and keep what came. Outside the lock: a publication may run meanwhile, so
+    the state is read again for the one key that changes."""
+    entry = state.get("memory") or {}
+    age = _memory_age(entry)
+    if not entry.get("problem") and age is not None and age < MEMORY_ASK_HOURS * 3600:
+        return
+    answer = ask_memory(ctx) if left >= MEMORY_NEEDS else {"problem": "no_time"}
+    with Lock(ctx.lock_path):
+        state = load_state(ctx)
+        if "problem" not in answer:
+            state["memory"] = {"at": iso(now_utc()), **answer, "problem": None}
+        elif answer["problem"] == "no_numbers":  # another store or none: the old numbers are not of this memory
+            state["memory"] = answer
+        else:
+            state["memory"] = {**(state.get("memory") or {}), **answer}
+        save_state(ctx, state)
 
 
 def _chat_value(chat):
@@ -2543,6 +2667,8 @@ def cmd_doctor(ctx, args):
         print("\nchanges since the last check:")
         for line in format_events(ctx, {"alerts": {}}, events):
             print("  " + line)
+    if (report["memory"] or {}).get("problem"):
+        print(f"\nmemory line: {report['memory']['problem']}")
     code = patches_exit(results)
     if not core.get("exists"):
         print(f"\ndoctor: Hermes core not found at {ctx.hermes_root} — nothing was checked (--hermes-root)")
@@ -2661,6 +2787,11 @@ def cmd_dashboard(ctx, args):
     return EXIT_OK
 
 
+def _tick_time(ctx):
+    """Seconds one tick may take: the watch stops it after `watch.timeout_sec`."""
+    return TICK_SHARE * float((ctx.cfg.get("watch") or {}).get("timeout_sec") or DEFAULTS["watch"]["timeout_sec"])
+
+
 def cmd_tick(ctx, args):
     """One cron tick: doctor + dashboard. Prints alert lines only; silence when nothing changed.
 
@@ -2690,17 +2821,20 @@ def cmd_tick(ctx, args):
             events.extend(diff_events(state, core, results, drift, notes))
         upstream, up_events = upstream_info(ctx, state, core)
         events.extend(up_events)
+        if not memory_chat(ctx):
+            state.pop("memory", None)  # switched off: nothing of it stays
         state["pending"] = list(state.get("pending") or []) + format_events(ctx, state, events)
         save_state(ctx, state)
     # Outside the lock: the command inside Hermes takes it. What the check found is already saved, so a Hermes
     # that is broken or slow costs the dashboard, not the alerts.
     problem = ""
     if (ctx.cfg.get("dashboard") or {}).get("enabled"):
-        whole = float((ctx.cfg.get("watch") or {}).get("timeout_sec") or DEFAULTS["watch"]["timeout_sec"])
-        # a quarter stays for the end of Hermes and for printing: the watch stops this run after `whole`
-        left = whole * 0.75 - (time.monotonic() - started)
+        ends = started + _tick_time(ctx)
+        if memory_chat(ctx):
+            refresh_memory(ctx, state, ends - time.monotonic())
+        left = ends - time.monotonic()
         if left < 1:
-            problem = f"the check left no time (watch.timeout_sec is {whole:g})"
+            problem = f"the check left no time (watch.timeout_sec is {_tick_time(ctx) / TICK_SHARE:g})"
         else:
             _, _, problem = run_hermes(ctx, "publish", "--queue", timeout=min(PUBLISH_TIMEOUT, left))
     with Lock(ctx.lock_path):

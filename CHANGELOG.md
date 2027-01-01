@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.0 — 2027-01-02
+
+- **A line about the agent's memory on the pinned dashboard**: «🧠 Memory: 43 facts · new this week: 3». Off by default;
+  switch it on with `"memory": true` in `dashboard`, next to an explicit `chat_id` (the line never goes to the home
+  channel). It needs the [holographic memory plugin](https://github.com/itpartypattaya/hermes-plugin-holographic) 0.63.0
+  or later as the memory of the agent. Every 6 hours or so the hourly check runs `hermes holographic stats`, and two
+  numbers go to the chat of the dashboard; no text of a fact leaves the memory. Without an answer there is no line and no
+  alert: `doctor` says why.
+- The English dashboard says "21 commits", not "21 commit".
+
 ## 1.5.1 — 2027-01-01
 
 - **A new Hermes release is told again.** Hermes publishes a canary build almost every day, and after about ten of

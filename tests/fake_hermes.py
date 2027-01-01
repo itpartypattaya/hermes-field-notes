@@ -39,6 +39,25 @@ if shared.is_file():
     for key, value in json.loads(shared.read_text(encoding="utf-8")).items():
         os.environ.setdefault(key, value)
 os.environ.__class__ = Environ  # from here on the plugin is watched
+if argv[:1] == ["holographic"]:  # the memory plugin, when it is the one in use: what it says is in memory.json
+    with open(home / "memory_asked.txt", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(argv[1:]) + "\\n")
+    memory = home / "memory.json"
+    if not memory.is_file():
+        print("hermes: 'holographic' is not a `hermes` command.", file=sys.stderr)
+        sys.exit(2)
+    answer = json.loads(memory.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(prog="hermes holographic")
+    parser.add_argument("action", choices=["map", "stats"])
+    parser.add_argument("--home")
+    asked_for = parser.parse_args(argv[1:]).home
+    if asked_for and os.path.realpath(asked_for) != os.path.realpath(home):
+        sys.exit(3)
+    print(answer.get("err", ""), file=sys.stderr)
+    print(answer["out"], flush=True)
+    import time
+    time.sleep(answer.get("sleep", 0))
+    sys.exit(answer.get("code", 0))
 if (home / "plugin_off").exists():
     print("hermes: 'field-notes' is not a `hermes` command.\\nRun `hermes --help` to see all commands.", file=sys.stderr)
     sys.exit(2)
@@ -221,6 +240,18 @@ def give(home, **secrets):
     own = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     own.update(secrets)
     path.write_text(json.dumps({k: v for k, v in own.items() if v is not None}), encoding="utf-8")
+
+
+def remember(home, current=0, new=0, **answer):
+    """What `hermes holographic stats` of this agent does from now on: *out*, *err*, *code*, *sleep*."""
+    answer.setdefault("out", json.dumps({"schema_version": 1, "current": current, "new_7d": new}))
+    (Path(home) / "memory.json").write_text(json.dumps(answer), encoding="utf-8")
+
+
+def memory_questions(home):
+    """The arguments of every `hermes holographic …` of this agent, in order."""
+    path = Path(home) / "memory_asked.txt"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
 def asked(home):

@@ -24,8 +24,11 @@
     "thread_id": "",
     "pin": true,
     "bot_token_env": "TELEGRAM_BOT_TOKEN",
-    "freshness_hours": 6
+    "freshness_hours": 6,
+    "memory": false
   },
+
+  "_comment_dashboard_memory": "dashboard.memory: true adds one line with two numbers: how many facts the agent's memory holds and how many are new in a week. Everybody in the chat sees them. Needs an explicit chat_id and the holographic memory plugin 0.63.0 or later; the hourly check then runs `hermes holographic stats` every 6 hours or so.",
 
   "_comment_alerts": "How often the same failure (bot errors, missing store) may be repeated. State changes are always reported once.",
   "alerts": {"repeat_hours": 24},
