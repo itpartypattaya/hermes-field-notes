@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2027-01-02
 
 - **A line about the agent's memory on the pinned dashboard**: «🧠 Memory: 43 facts · new this week: 3». Off by default;
   switch it on with `"memory": true` in `dashboard`, next to an explicit `chat_id` (the line never goes to the home
