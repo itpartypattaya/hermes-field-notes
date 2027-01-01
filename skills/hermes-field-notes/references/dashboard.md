@@ -35,26 +35,26 @@ same report as text for any chat.
 
 ## What it shows and why
 
-Written for the owner, not for the engineer: a verdict in words, plain descriptions, a legend.
+Written for the owner, not for the engineer: a verdict in words, plain descriptions, no icon without a word next to it.
 
 ```
 🩺 Hermes 0.21.5 — all good ✅                      ← the pinned bar shows only this line
 
 ⚙️ Hermes core
 Version 0.21.5 · build from main of 29.09.2026
-Installed 30.09.2026 — 7 d ago
+Installed 30.09.2026 — 7 days ago
 Newer than the latest release 0.21.5 (24.09.2026)
 main has moved on by 3 293 commits since your build
 
-🩹 My patches: 10
-✅ Working — 10:
-• Codex quota is not reported as a login failure #89401
-• …
+🩹 My patches: 10 · all work ✅
+│ • Codex quota is not reported as a login failure #89401      ← folded: a tap opens the list
+│ • …
 
-📒 Notes: 41 · +5 this month · unconfirmed: 1
+📒 Notes: 41 · +5 this month
+• unconfirmed: 1
+
 🧠 Memory: 43 facts · new this week: 3              ← only with "memory": true
 
-✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided
 Checked 07.10 00:31 · refreshed hourly
 ```
 
@@ -70,9 +70,9 @@ Checked 07.10 00:31 · refreshed hourly
 | My patches, grouped: lost, undecided, fixed in Hermes, working | `patches check` + `patch_what` | the main signal after an update, in plain words |
 | Notes: total, new this month, to re-check after the update, unconfirmed | frontmatter | which knowledge may be stale |
 | Memory: facts, new this week | `hermes holographic stats`, if switched on | does the agent still remember new things |
-| Legend and "checked at" | — | how to read it and how fresh it is |
+| "Checked at" | — | how fresh it is |
 
-The patch list stays open up to 15 working patches; longer lists fold into an expandable quote.
+More than three working patches fold into an expandable quote; what is lost, undecided or fixed in Hermes never folds.
 Lines with nothing to say (no drift, nothing stale) are left out.
 
 ## The memory line
@@ -81,7 +81,7 @@ Lines with nothing to say (no drift, nothing stale) are left out.
 "dashboard": {"enabled": true, "chat_id": "-1001234567890", "thread_id": "42", "memory": true}
 ```
 
-One line under the notes: how many facts the memory of this agent holds, and how many of them are new in seven days
+One line after the notes: how many facts the memory of this agent holds, and how many of them are new in seven days
 (left out when none is). It works with the holographic memory plugin (`memory.provider: holographic`) 0.63.0 or later.
 
 - **What leaves the memory**: two numbers, to everybody who can read the chat. No text of a fact: the check runs `hermes
