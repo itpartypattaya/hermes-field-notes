@@ -33,6 +33,9 @@
   "_comment_alerts": "How often the same failure (bot errors, missing store) may be repeated. State changes are always reported once.",
   "alerts": {"repeat_hours": 24},
 
+  "_comment_candidates": "Files where you write pitfalls down anyway, such as a hand-over log, and the marks you put on them. `fieldnotes.py candidates` offers the new marked paragraphs, and you say which become notes. Empty files = off. A relative path starts at the Hermes home.",
+  "candidates": {"files": [], "marks": ["🪤"]},
+
   "watch": {"timeout_sec": 180},
 
   "_comment_upstream": "Where to look for the latest Hermes release and how far main has moved (GitHub API, no credentials, a few requests every check_hours). check=false stops only these GitHub requests: an enabled dashboard still talks to Telegram, and the cron job delivers its alerts where install_cron.py --deliver said. No network at all: check=false, dashboard.enabled=false and a job with --deliver local.",

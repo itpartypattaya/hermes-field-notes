@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 — 2027-01-02
+
+- **Pitfalls from a log you keep anyway become notes.** Name the files in `candidates.files` and mark a pitfall with 🪤
+  there. `candidates` shows the new marked paragraphs word for word; `new … --from-candidate <id>` makes a note of the one
+  you agree to, and `candidates --reject <id…>` puts the others away for good. What stood in the files before is not
+  offered. If the text was changed after you saw it, nothing is written and you are asked again. A paragraph with a secret
+  is named by its place only. Off until you name a file: `references/candidates.md`.
+- `hermes field-notes candidates` tells another plugin how many wait, without a word of their text.
+
 ## 1.7.0 — 2027-01-02
 
 - **A calmer dashboard, for a phone.** When every patch works, the heading says so and the list is folded; what is lost,

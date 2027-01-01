@@ -1,4 +1,4 @@
-"""`hermes field-notes`: the part that needs the bot token, so it runs inside Hermes.
+"""`hermes field-notes`: the part that needs the bot token, so it runs inside Hermes; and a number for other plugins.
 
 Hermes gives cron scripts no bot token, on purpose. The scripts of the skill therefore never ask for it:
 they check the core and the notes, and start this command to post the result. The token comes from
@@ -23,7 +23,8 @@ def setup(parser):
     publish.add_argument("--refresh", action="store_true", help="ask GitHub for the latest release now")
     publish.add_argument("--queue", action="store_true", help="leave alerts to the next hourly check (used by it)")
     status = actions.add_parser("status", help="is there a bot token and a chat, as JSON; no values")
-    for action in (publish, status):
+    candidates = actions.add_parser("candidates", help="how many marked pitfalls wait for a decision, as JSON; no text")
+    for action in (publish, status, candidates):
         action.add_argument("--home", help="refuse to work for another Hermes home than this one")
         action.add_argument("--config", help="config file (default: <home>/field-notes.json)")
         action.add_argument("--root", help="notes store (default: <home>/field-notes)")
@@ -98,6 +99,9 @@ def _run(fn, args):
         raise fn.FieldNotesError(f"Hermes runs for {home}, not for {args.home}")
     args.hermes_home, args.read_only = str(home), False
     ctx = fn.Context(args)
+    if args.action == "candidates":
+        print(json.dumps(fn.count_candidates(ctx)))
+        return fn.EXIT_OK
     token, chat, thread, source = target(fn, ctx)
     if args.action == "status":
         print(json.dumps({"token": bool(token), "token_env": fn.token_name(ctx), "chat": source}))
