@@ -7,6 +7,8 @@ description: >
   Field notes for a Hermes install: pitfalls with root cause, local core patches checked after every
   update, and a pinned Telegram dashboard. The plugin adds the skill and one command, hermes field-notes,
   which posts, edits and pins the dashboard message with the bot token Hermes holds; no tools, no hooks.
+  With "memory": true the dashboard also shows two numbers of the holographic memory: how many facts it
+  holds and how many are new in a week (from hermes holographic stats, no text of a fact). Off by default.
   Network: api.telegram.org, only for an enabled dashboard and only to its chat; api.github.com without
   credentials.
 author: itpartypattaya

@@ -39,7 +39,8 @@ This skill gives the agent one place for both, and makes the patch half checkabl
   registry, and which notes were verified on a different core.
 - **Pinned dashboard** (optional): one Telegram message, edited in place by the agent's own bot,
   plus a one-line alert only when something changes. Runs as a `no_agent` cron job — no model call,
-  no tokens.
+  no tokens. With `"memory": true` it also says how many facts the agent's
+  [holographic memory](https://github.com/itpartypattaya/hermes-plugin-holographic) holds.
 - **Upstream drafts.** `issue-draft <id>` turns a bugfix note into a masked issue draft. Posting is
   always the human's call.
 
@@ -167,6 +168,8 @@ false green. Details: [`note-format.md`](skills/hermes-field-notes/references/no
   scripts never see it, read no `.env` and take no token from the environment); and the
   public GitHub API, without credentials, a few requests every 12 hours to compare your core with
   the latest release (`upstream.check: false` turns off only these GitHub requests).
+- `dashboard.memory` (off by default) sends two numbers to that chat: how many facts the agent's memory holds and how
+  many are new in a week. They come from `hermes holographic stats`; no text of a fact leaves the memory.
 - What goes to Telegram is masked for obvious secrets; a patch note that holds one appears there by its
   id only, with a warning. `lint` names the note.
 - Writes: the notes store, `$HERMES_HOME/cache/field-notes-state.json`, the cron script copy in

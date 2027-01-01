@@ -26,6 +26,7 @@ In `$HERMES_HOME/field-notes.json`:
   value that is already in its environment, and the dashboard then gets the same one as the gateway would.
 - The bot must be an admin with the right to pin messages; otherwise the message is sent and a
   one-line alert says the pin failed.
+- `memory`: `true` adds a line about the agent's memory, see [below](#the-memory-line). Off by default.
 - `language`: `en` or `ru`; dates use `timezone` (IANA name).
 
 Publish by hand with `fieldnotes.py dashboard --publish` (or `hermes field-notes publish`); the hourly watch (see
@@ -51,6 +52,7 @@ main has moved on by 3 293 commits since your build
 • …
 
 📒 Notes: 41 · +5 this month · unconfirmed: 1
+🧠 Memory: 43 facts · new this week: 3              ← only with "memory": true
 
 ✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided
 Checked 07.10 00:31 · refreshed hourly
@@ -67,10 +69,32 @@ Checked 07.10 00:31 · refreshed hourly
 | "Core edits are not checked", "Commits after vX.Y.Z … cannot tell" | no `.git`, or no `origin/<branch>` in it | an unchecked core is never called unmodified |
 | My patches, grouped: lost, undecided, fixed in Hermes, working | `patches check` + `patch_what` | the main signal after an update, in plain words |
 | Notes: total, new this month, to re-check after the update, unconfirmed | frontmatter | which knowledge may be stale |
+| Memory: facts, new this week | `hermes holographic stats`, if switched on | does the agent still remember new things |
 | Legend and "checked at" | — | how to read it and how fresh it is |
 
 The patch list stays open up to 15 working patches; longer lists fold into an expandable quote.
 Lines with nothing to say (no drift, nothing stale) are left out.
+
+## The memory line
+
+```json
+"dashboard": {"enabled": true, "chat_id": "-1001234567890", "thread_id": "42", "memory": true}
+```
+
+One line under the notes: how many facts the memory of this agent holds, and how many of them are new in seven days
+(left out when none is). It works with the holographic memory plugin (`memory.provider: holographic`) 0.63.0 or later.
+
+- **What leaves the memory**: two numbers, to everybody who can read the chat. No text of a fact: the check runs `hermes
+  holographic stats` for this agent, takes the two numbers of its answer and drops the rest, error messages too.
+- **Only in a chat that `chat_id` names.** With an empty `chat_id` there is no line: `/sethome` moves the home channel, and
+  other people would see the numbers. If you name another chat, the line goes there with the new message; the old message
+  stays in the old chat with the last numbers it had, so delete it.
+- The hourly check asks, every 6 hours or so, before it publishes: after you switch the line on, it appears with the next
+  check, not with `dashboard --publish`. It waits 20 s at most, and asks only when the publication keeps its own 90 s:
+  `watch.timeout_sec` must be 156 or more (180 by default).
+- No answer: the last numbers stay for a day, then the line goes; the check tries again every hour. When there is nothing
+  to count (no store yet, a store for each person or chat, a store outside the home of this agent) the line goes at once.
+  Neither raises an alert; `fieldnotes.py doctor` says why under "memory line".
 
 ## Version check
 
