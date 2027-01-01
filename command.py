@@ -2,10 +2,11 @@
 
 Hermes gives cron scripts no bot token, on purpose. The scripts of the skill therefore never ask for it:
 they check the core and the notes, and start this command to post the result. The token comes from
-`agent.secret_scope` under a name that `plugin.yaml` declares, goes into requests to api.telegram.org and
-nowhere else.
+`agent.secret_scope.get_secret` under a name that `plugin.yaml` declares, goes into requests to
+api.telegram.org and nowhere else.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -37,34 +38,56 @@ def _fieldnotes():
     return module
 
 
-def target(fn, ctx):
-    """(token, chat, thread, where the chat comes from). A missing part is "".
+@contextlib.contextmanager
+def _secrets_of(home):
+    """Inside, `get_secret` answers with what this agent holds, and with nothing for a name it lacks.
 
-    `get_secret` would do for a value this agent has. For one it lacks, it answers with the environment, and
-    that may hold another agent's: from the terminal, or from the `.env` of the checkout all agents share. A
-    dashboard sent by a foreign bot or to a foreign chat is worse than none, so only the agent's own secrets count."""
-    from agent.secret_scope import build_profile_secret_scope
+    A command starts without a secret scope, and there `get_secret` takes a missing name from the environment. That
+    may hold another agent's: from the terminal, or from the `.env` of the checkout all agents share. A dashboard
+    sent by a foreign bot or to a foreign chat is worse than none. So the command reads in the scope of its agent,
+    bound as Hermes does it in cron for the job of an agent other than its own (`cron/scheduler.py`)."""
+    from agent import secret_scope
 
-    own = build_profile_secret_scope(ctx.home)
-    dashboard = ctx.cfg.get("dashboard") or {}
-    name = fn.token_name(ctx)
-    token = (own.get(name) or "").strip()
-    if token and not fn.TOKEN_SHAPE.fullmatch(token):
-        raise fn.FieldNotesError(f"{name} does not hold a Telegram bot token; nothing was sent")
-    chat = str(dashboard.get("chat_id") or "").strip()
+    scope = secret_scope.set_secret_scope(secret_scope.build_profile_secret_scope(home), profile_home=str(home))
+    strict = secret_scope.set_multiplex_context(True)  # without it a miss still falls back to the environment
+    try:
+        yield
+    finally:
+        secret_scope.reset_multiplex_context(strict)
+        secret_scope.reset_secret_scope(scope)
+
+
+def _home_channel():
+    """(chat, thread) of the Telegram home channel, "" for a missing part."""
+    from agent.secret_scope import get_secret
+
+    chat = (get_secret("TELEGRAM_HOME_CHANNEL") or "").strip()
     if chat:
-        return token, chat, str(dashboard.get("thread_id") or "").strip(), "chat_id"
-    chat = (own.get("TELEGRAM_HOME_CHANNEL") or "").strip()
-    if chat:
-        return token, chat, (own.get("TELEGRAM_HOME_CHANNEL_THREAD_ID") or "").strip(), "home channel"
+        return chat, (get_secret("TELEGRAM_HOME_CHANNEL_THREAD_ID") or "").strip()
     from gateway.config import Platform, load_gateway_config
 
-    for foreign in [key for key in os.environ if key.startswith("TELEGRAM_") and key not in own]:
-        del os.environ[foreign]  # this process ends with the command; what is left is /sethome in config.yaml
-    home = load_gateway_config().get_home_channel(Platform.TELEGRAM)
-    if home is None or not home.chat_id:
-        return token, "", "", ""
-    return token, str(home.chat_id), str(home.thread_id or ""), "home channel"
+    home = load_gateway_config().get_home_channel(Platform.TELEGRAM)  # /sethome writes to config.yaml
+    chat = str(home.chat_id or "").strip() if home else ""
+    return (chat, str(home.thread_id or "").strip()) if chat else ("", "")
+
+
+def target(fn, ctx):
+    """(token, chat, thread, where the chat comes from). A missing part is ""."""
+    from agent.secret_scope import get_secret
+
+    name = fn.token_name(ctx)
+    dashboard = ctx.cfg.get("dashboard") or {}
+    chat, thread = (str(dashboard.get(key) or "").strip() for key in ("chat_id", "thread_id"))
+    source = "chat_id"
+    with _secrets_of(ctx.home):
+        token = (get_secret(name) or "").strip()
+        if not chat:
+            (chat, thread), source = _home_channel(), "home channel"
+    if token and not fn.TOKEN_SHAPE.fullmatch(token):
+        raise fn.FieldNotesError(f"{name} does not hold a Telegram bot token; nothing was sent")
+    if thread and not thread.isdecimal():  # thread_id of the config is checked when the config is read
+        raise fn.FieldNotesError("the topic of the Telegram home channel must be a number; nothing was sent")
+    return token, chat, thread, source if chat else ""
 
 
 def _run(fn, args):
@@ -80,7 +103,8 @@ def _run(fn, args):
         print(json.dumps({"token": bool(token), "token_env": fn.token_name(ctx), "chat": source}))
         return fn.EXIT_OK
     if not token:
-        raise fn.FieldNotesError(f"no {fn.token_name(ctx)} for this agent (see references/dashboard.md)")
+        raise fn.FieldNotesError(f"no {fn.token_name(ctx)} among the secrets of this agent; one that is only in the "
+                                 "environment does not count (see references/dashboard.md)")
     if not chat:
         raise fn.FieldNotesError("no chat: set dashboard.chat_id or a Telegram home channel (/sethome)")
     return fn.publish_dashboard(ctx, fn.Target(token, chat, thread), force=args.force, refresh=args.refresh,

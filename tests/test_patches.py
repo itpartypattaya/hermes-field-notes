@@ -30,6 +30,27 @@ class CheckTest(HomeCase):
         r = self.status("2026-01-01-a")
         self.assertEqual((r["status"], r["reason"]), ("UNKNOWN", "partial"))
 
+    def test_one_hostile_checks_file_does_not_stop_the_others(self):
+        """A file that came with somebody's notes: the patches next to it are checked all the same."""
+        self.make_core(files={"gw/run.py": PATCHED})
+        def checks(file="gw/run.py", **edition):
+            return json.dumps({"schema_version": 1, "editions": [{"targets": [{"file": file, "contains": ["x"]}], **edition}]})
+        hostile = {"a name with a NUL": checks("gw/run.py\0"),
+                   "a NUL in an upstream rule": checks(upstream=[{"file": "gw\0/run.py", "contains": ["y"]}]),
+                   "a name longer than any system takes": checks("/".join(["a" * 200] * 400)),
+                   "a version of 5000 digits": checks(when={"min_version": "9" * 5000 + ".1"}),
+                   "nested without end": "[" * 200000}
+        self.write_patch("2026-01-01-a", "gw/run.py", ["MYPATCH_A"])
+        self.write_patch("2026-01-02-b", "gw/run.py", ["MYPATCH_A"])
+        path = next((self.store / "notes").glob("2026-01-01-a*.json"))
+        for name, text in hostile.items():
+            with self.subTest(name):
+                path.write_text(text, encoding="utf-8")
+                r = self.status("2026-01-01-a")
+                self.assertEqual(r["status"], "UNKNOWN")
+                self.assertEqual(self.status("2026-01-02-b")["status"], "OK")
+                self.assertIn(self.run_cli("lint")[0], (0, 1))
+
     def test_upstreamed_conflict_target_gone(self):
         self.make_core(files={"gw/run.py": "def upstream_fix(): pass\n"})
         up = [{"file": "gw/run.py", "contains": ["def upstream_fix("]}]

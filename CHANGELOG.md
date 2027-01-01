@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.5.1 — 2027-01-01
+
+- **A new Hermes release is told again.** Hermes publishes a canary build almost every day, and after about ten of
+  them the last full release fell out of the page this plugin read: the dashboard lost the line about it, and the
+  next release came without an alert. Now GitHub is asked for the latest full release itself. An answer
+  without one (no release, or a mistyped `upstream.repo`) is shown as a failed check and no longer wipes the last
+  good one.
+- **Secrets are read the way rule 11 of the plugin catalog asks**: one name at a time, through
+  `agent.secret_scope.get_secret`. The manifest now names all four: the two bot tokens, `TELEGRAM_HOME_CHANNEL` and
+  `TELEGRAM_HOME_CHANNEL_THREAD_ID`. As before, only what this agent holds counts, never a value from the terminal
+  or of another agent (`dashboard.md` names one exception, for secret sources).
+- **A token that only the environment of the process holds** (systemd `Environment=`, `docker -e`, `op run`) has
+  not been used since 1.5.0. `dashboard.md` and the error now say so: put it into the `.env` of the agent.
+- An answer of Telegram that was cut off, or the page of a proxy in its place, counts as "no answer" instead of
+  ending the publication with a Python error.
+- One hostile `checks.json` (a NUL in a path, endless nesting, a number of thousands of digits) is `UNKNOWN` by
+  itself; it used to stop the check of all patches.
+- A home channel topic that is not a number is named as the reason; a script started by a Python without Hermes
+  says what to do.
+- README: moving from the skill to the plugin. `dashboard.md`: when a deleted message is noticed, and that an
+  unpinned one stays so.
+
 ## 1.5.0 — 2026-12-31
 
 **The bot token stays inside Hermes** (rule 11 of the Hermes plugin catalog).

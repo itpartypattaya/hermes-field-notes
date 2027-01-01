@@ -67,6 +67,11 @@ hermes plugins enable hermes-field-notes
 hermes skills install itpartypattaya/hermes-field-notes/skills/hermes-field-notes
 ```
 
+**Переход со скилла (1.4 и старше) на плагин:** включив плагин, уберите старую копию скилла, иначе агент видит
+два скилла с одним именем, и один из них — со старым кодом: `hermes skills uninstall hermes-field-notes`, а если
+копировали руками — удалите `~/.hermes/skills/hermes-field-notes`. Заметки, `field-notes.json` и закреплённое
+сообщение лежат отдельно и останутся. После этого запустите `install.py` плагина, как ниже.
+
 Затем хранилище и конфиг, и проверка (у скилла без плагина скрипты лежат в
 `~/.hermes/skills/hermes-field-notes/scripts/`):
 
@@ -122,7 +127,7 @@ python3 $FN dashboard --format md
 
 - Заметки остаются на вашей машине (`$HERMES_HOME/field-notes/`), никуда не выгружаются.
 - Сеть — Telegram Bot API, только при включённом дашборде и только в заданный чат (токен бота
-  Hermes отдаёт команде плагина `hermes field-notes`; скрипты его не видят, `.env` не читают и из
+  команда плагина `hermes field-notes` получает от Hermes, и только своего агента; скрипты его не видят, `.env` не читают и из
   окружения токен не берут), и публичный GitHub API без
   ключей: пара запросов раз в 12 часов, чтобы сравнить ядро с последним релизом (`upstream.check: false`
   выключает только эти запросы к GitHub).

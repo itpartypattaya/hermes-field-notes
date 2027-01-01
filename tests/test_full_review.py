@@ -519,7 +519,7 @@ class StateTest(Case):
         def github(path, timeout=15):
             asked.append(path)
             repo = "/".join(path.split("/")[1:3])
-            return [{"tag_name": tags[repo], "name": tags[repo], "published_at": "2026-12-01T00:00:00Z"}]
+            return {"tag_name": tags[repo], "name": tags[repo], "published_at": "2026-12-01T00:00:00Z"}
         with mock.patch.object(fn, "GITHUB_GET", github):
             self.assertIn("0.21.5", self.run_cli("dashboard")[1])
             self.config(upstream={"repo": "example/fork"})

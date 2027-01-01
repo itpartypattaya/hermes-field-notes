@@ -17,9 +17,13 @@ In `$HERMES_HOME/field-notes.json`:
 - `chat_id` empty → the Telegram home channel of this agent (`/sethome`), topic included. An explicit
   `chat_id` never inherits the home thread; set `thread_id` for a forum topic.
 - `bot_token_env`: `TELEGRAM_BOT_TOKEN` (default), or `FIELDNOTES_BOT_TOKEN` for a bot of its own. The value
-  lives where Hermes keeps the secrets of this agent. It is never printed; `dashboard --status` says only
-  whether there is one. Only a value of this agent's own counts: a token from your terminal or of another
-  agent is not used.
+  lives where Hermes keeps the secrets of this agent: its `.env` (`$HERMES_HOME/.env`) or a secret source set up
+  in Hermes. It is never printed; `dashboard --status` says only whether there is one.
+- Only a value of this agent's own counts. A token or a home channel that is only in the environment of the
+  process (your terminal, systemd `Environment=`, `docker -e`, `op run`) or in the `.env` of the Hermes checkout
+  is not used: it may belong to another agent. If the gateway gets its token that way, put it into the `.env` of
+  the agent for the dashboard. One exception is Hermes' own: for a name that a secret source supplies it prefers a
+  value that is already in its environment, and the dashboard then gets the same one as the gateway would.
 - The bot must be an admin with the right to pin messages; otherwise the message is sent and a
   one-line alert says the pin failed.
 - `language`: `en` or `ru`; dates use `timezone` (IANA name).
@@ -91,7 +95,9 @@ the run moves the cached tag, so the tick would not see it as new. A failed refr
   second message. A failed pin is retried on the next run without resending.
 - Unchanged content → no request at all; the "checked at" line is refreshed every
   `freshness_hours` (default 6).
-- Deleted message → sent and pinned again, with a one-line alert. `chat not found` is not a deleted message:
+- Deleted message → sent and pinned again, with a one-line alert. That shows at the next edit: when something
+  changes, at the latest after `dashboard.freshness_hours` (6), or at once with `dashboard --publish --force`.
+  A message that somebody unpinned stays unpinned: pin it again by hand. `chat not found` is not a deleted message:
   the id is kept until the bot is back in the chat.
 - Rate limits are honoured (`retry_after`). A send that got no answer (timeout, 5xx) may have
   reached the chat, so it is never repeated automatically: one alert, then the owner checks the chat

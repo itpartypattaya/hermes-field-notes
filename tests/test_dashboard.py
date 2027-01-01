@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -138,6 +139,17 @@ class RenderTest(HomeCase):
         self.assertIn("<blockquote expandable>", text)
 
 
+def github_releases(path, releases):
+    """The two release endpoints of GitHub: a page of the list, newest first with candidates and drafts in it, and
+    `latest`, which is the newest full release and a 404 for a repository without one."""
+    if path.endswith("/releases/latest"):
+        full = [r for r in releases if not r.get("prerelease") and not r.get("draft")]
+        if full:
+            return full[0]
+        raise urllib.error.HTTPError(f"https://api.github.com/{path}", 404, "Not Found", None, None)
+    return releases[:int(re.search(r"per_page=(\d+)", path).group(1))]
+
+
 class UpstreamTest(HomeCase):
     def setUp(self):
         super().setUp()
@@ -153,7 +165,7 @@ class UpstreamTest(HomeCase):
         def fake(path, timeout=15):
             self.calls.append(path)
             if "releases" in path:
-                return self.releases
+                return github_releases(path, self.releases)
             if path.split("compare/")[1].startswith("v"):
                 return {"status": "ahead", "ahead_by": 4853, "behind_by": 0}
             return {"status": "ahead", "ahead_by": 3285, "behind_by": 0}
@@ -180,6 +192,46 @@ class UpstreamTest(HomeCase):
         info, events = fn.upstream_info(ctx, state, core)
         self.assertEqual([e["kind"] for e in events], ["new_release"])
         self.assertTrue(fn.format_events(ctx, state, events)[0].startswith("🆕 Hermes 0.22.0 released"))
+
+    def canaries(self, count):
+        """Hermes builds one almost every day; to GitHub each is a pre-release."""
+        for day in range(1, count + 1):
+            self.releases.insert(0, {"tag_name": f"canary.202610{day:02}T064359Z-v0.22.0", "name": "", "prerelease": True,
+                                     "published_at": f"2026-10-{day:02}T06:43:59Z"})
+
+    def check_again(self, ctx, state, core):
+        if state.get("upstream"):
+            state["upstream"]["fetched_at"] = "2000-01-01T00:00:00Z"
+        return fn.upstream_info(ctx, state, core)
+
+    def test_daily_canaries_do_not_hide_the_release_nor_the_next_one(self):
+        ctx = self.ctx()
+        state, core = fn.load_state(ctx), fn.core_info(ctx)
+        self.canaries(12)
+        info, events = self.check_again(ctx, state, core)
+        self.assertEqual((info["latest"] or {}).get("version"), "0.21.5")
+        self.assertEqual((info["relation"], events), ("newer", []))
+        self.releases.insert(0, {"tag_name": "v0.22.0", "name": "Hermes Agent v0.22.0",
+                                 "prerelease": False, "published_at": "2026-10-13T00:00:00Z"})
+        self.assertEqual([e["kind"] for e in self.check_again(ctx, state, core)[1]], ["new_release"])
+
+    def test_an_answer_without_a_release_does_not_make_the_next_one_silent(self):
+        """A release withdrawn for an hour: the check in between sees none. What was known stays, and the dashboard
+        says that the check failed: for a mistyped `upstream.repo` GitHub answers the same 404."""
+        ctx = self.ctx()
+        state, core = fn.load_state(ctx), fn.core_info(ctx)
+        self.check_again(ctx, state, core)
+        withdrawn, self.releases = self.releases, []
+        info, events = self.check_again(ctx, state, core)
+        self.assertEqual((info["latest"]["version"], events), ("0.21.5", []))
+        self.assertIn("404", info["error"])
+        self.releases = withdrawn
+        self.assertEqual(self.check_again(ctx, state, core)[1], [])       # the same one is back: no news
+        self.releases = []
+        self.check_again(ctx, state, core)
+        self.releases = [{"tag_name": "v0.22.0", "name": "Hermes Agent v0.22.0",
+                          "prerelease": False, "published_at": "2026-10-13T00:00:00Z"}]
+        self.assertEqual([e["kind"] for e in self.check_again(ctx, state, core)[1]], ["new_release"])
 
     def test_a_release_found_by_a_killed_publication_is_told_by_the_next_check(self):
         class Killed(BaseException):
@@ -448,6 +500,34 @@ class TickTest(HomeCase):
         self.assertEqual(out2, "")
 
 
+class BotApiTest(unittest.TestCase):
+    def test_an_answer_cut_off_or_not_from_telegram_is_no_answer(self):
+        """The message may be in the chat or not, so the publication must learn that it does not know."""
+        def answers(read):
+            return lambda req, timeout: contextlib.nullcontext(mock.Mock(read=read))
+        cases = {"cut off": answers(mock.Mock(side_effect=http.client.IncompleteRead(b'{"ok": tr', 30))),
+                 "page of a proxy": answers(lambda: b"<html><body>Sign in to the network</body></html>"),
+                 "not text": answers(lambda: b"\xff\xfe\x00"),
+                 "JSON, but no answer": answers(lambda: b"null"),
+                 "an object of somebody else": answers(lambda: b"{}"),
+                 "bad status line": mock.Mock(side_effect=http.client.BadStatusLine("garbage"))}
+        for name, urlopen in cases.items():
+            with self.subTest(name), mock.patch("urllib.request.urlopen", urlopen):
+                with self.assertRaises(fn.TelegramError) as caught:
+                    fn.BotApi(TOKEN).call("sendMessage", {"chat_id": -1001})
+                self.assertTrue(caught.exception.uncertain)
+                self.assertNotIn(TOKEN, str(caught.exception))
+
+
+    def test_an_error_page_that_is_json_of_somebody_else(self):
+        for page in (b"[]", b'{"parameters": "none"}'):
+            error = urllib.error.HTTPError("https://api.telegram.org/", 502, "Bad Gateway", None, io.BytesIO(page))
+            with self.subTest(page), mock.patch("urllib.request.urlopen", mock.Mock(side_effect=error)):
+                with self.assertRaises(fn.TelegramError) as caught:
+                    fn.BotApi(TOKEN).call("sendMessage", {"chat_id": -1001})
+                self.assertEqual(caught.exception.code, 502)
+
+
 class AgyUpstreamTest(UpstreamTest):
     """1.2.6: a local commit GitHub does not know; the dashboard view keeps what it fetched."""
 
@@ -455,7 +535,7 @@ class AgyUpstreamTest(UpstreamTest):
         def fake(path, timeout=15):
             self.calls.append(path)
             if "releases" in path:
-                return self.releases
+                return github_releases(path, self.releases)
             raise urllib.error.HTTPError(f"https://api.github.com/{path}", 404, "Not Found", None, None)
         fn.GITHUB_GET = fake
         ctx = self.ctx()
@@ -473,7 +553,7 @@ class AgyUpstreamTest(UpstreamTest):
 
         def fake(path, timeout=15):
             if "releases" in path:
-                return self.releases
+                return github_releases(path, self.releases)
             raise urllib.error.HTTPError(f"https://api.github.com/{path}", 404, "Not Found", None, None)
         fn.GITHUB_GET = fake
         ctx = self.ctx()

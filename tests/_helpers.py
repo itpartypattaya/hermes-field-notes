@@ -45,9 +45,12 @@ def inside_hermes(home, token, chat=""):
     """What `hermes field-notes` sees: the home of the agent, its secrets and its home channel."""
     channel = types.SimpleNamespace(chat_id=chat, thread_id=None) if chat else None
     config = types.SimpleNamespace(get_home_channel=lambda platform: channel)
-    modules = {"agent": types.ModuleType("agent"), "gateway": types.ModuleType("gateway"),
-               "agent.secret_scope": types.SimpleNamespace(
-                   build_profile_secret_scope=lambda home: {"TELEGRAM_BOT_TOKEN": token}),
+    scope = types.SimpleNamespace(get_secret=lambda name, default=None: token if name == "TELEGRAM_BOT_TOKEN" else default,
+                                  **{name: lambda *args, **kw: None for name in (
+                                      "build_profile_secret_scope", "set_secret_scope", "reset_secret_scope",
+                                      "set_multiplex_context", "reset_multiplex_context")})
+    modules = {"agent": types.SimpleNamespace(secret_scope=scope), "gateway": types.ModuleType("gateway"),
+               "agent.secret_scope": scope,
                "gateway.config": types.SimpleNamespace(Platform=types.SimpleNamespace(TELEGRAM="telegram"),
                                                        load_gateway_config=lambda: config),
                "hermes_constants": types.SimpleNamespace(get_hermes_home=lambda: home)}
