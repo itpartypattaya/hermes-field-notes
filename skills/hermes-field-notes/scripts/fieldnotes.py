@@ -1611,8 +1611,6 @@ def memory_report(ctx, state):
     if not fresh and not problem:
         if not dashboard.get("enabled"):
             problem = "the hourly check asks only while dashboard.enabled is true"
-        elif _tick_time(ctx) < MEMORY_NEEDS:
-            problem = f"watch.timeout_sec leaves no time to ask; it takes {math.ceil(MEMORY_NEEDS / TICK_SHARE)} or more"
         else:
             problem = "no answer yet; the next hourly check asks"
     return {**fresh, "problem": problem}
@@ -1933,6 +1931,7 @@ MEMORY_PROBLEMS = {
     "no_command": "Hermes has no `holographic stats` command: the holographic memory is not the one in use, or older than 0.63.0",
     "no_numbers": "there is nothing to count; `hermes holographic stats` says why",
     "not_started": "cannot run hermes",
+    "no_time": "the check of the core and the notes left no time to ask; raise watch.timeout_sec",
     "timeout": f"`hermes holographic stats` did not finish in {MEMORY_TIMEOUT} s",
     "failed": "`hermes holographic stats` failed; run it to see why",
     "bad_answer": "`hermes holographic stats` gave an answer this version does not know",
@@ -2038,14 +2037,14 @@ def ask_memory(ctx):
     return {"problem": "bad_answer"}
 
 
-def refresh_memory(ctx, state):
-    """Ask, unless the last answer is recent, and keep what came. Outside the lock: a publication may run meanwhile, so
+def refresh_memory(ctx, state, left):
+    """Ask, unless the last answer is recent or the *left* seconds are too few, and keep what came. Outside the lock: a publication may run meanwhile, so
     the state is read again for the one key that changes."""
     entry = state.get("memory") or {}
     age = _memory_age(entry)
     if not entry.get("problem") and age is not None and age < MEMORY_ASK_HOURS * 3600:
         return
-    answer = ask_memory(ctx)
+    answer = ask_memory(ctx) if left >= MEMORY_NEEDS else {"problem": "no_time"}
     with Lock(ctx.lock_path):
         state = load_state(ctx)
         if "problem" not in answer:
@@ -2831,8 +2830,8 @@ def cmd_tick(ctx, args):
     problem = ""
     if (ctx.cfg.get("dashboard") or {}).get("enabled"):
         ends = started + _tick_time(ctx)
-        if memory_chat(ctx) and ends - time.monotonic() >= MEMORY_NEEDS:
-            refresh_memory(ctx, state)
+        if memory_chat(ctx):
+            refresh_memory(ctx, state, ends - time.monotonic())
         left = ends - time.monotonic()
         if left < 1:
             problem = f"the check left no time (watch.timeout_sec is {_tick_time(ctx) / TICK_SHARE:g})"

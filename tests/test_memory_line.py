@@ -271,8 +271,15 @@ class PublicationFirstTest(MemoryLine):
         self.assertIn("did not finish", self.doctor())
 
     def test_the_publication_keeps_its_time(self):
-        """90 s of it, whatever the memory takes. With less than that to spare the memory is not asked."""
-        given, clock = [], [1000.0]
+        """90 s of it, whatever the memory takes. With less than that to spare after the check of the core and the notes the
+        memory is not asked, and `doctor` says so instead of promising the next hour."""
+        given, clock, collect = [], [1000.0], fn.collect
+
+        def check(seconds):
+            def run(*args):
+                clock[0] += seconds
+                return collect(*args)
+            return run
 
         def publish(ctx, *argv, timeout):
             given.append(timeout)
@@ -284,14 +291,22 @@ class PublicationFirstTest(MemoryLine):
             return {"problem": "timeout"}
         with mock.patch.object(fn, "run_hermes", publish), mock.patch.object(fn, "ask_memory", ask), \
                 mock.patch.object(fn.time, "monotonic", lambda: clock[0]):
-            for limit, expected in ((180, ["asked", 90]), (156, ["asked", 90]), (155, [90]), (60, [45.0])):
-                with self.subTest(limit=limit):
+            for limit, took, expected in ((180, 18, ["asked", 90]), (180, 19, [90]), (240, 19, ["asked", 90]),
+                                          (156, 1, [90]), (60, 5, [40.0])):
+                with self.subTest(limit=limit, took=took), mock.patch.object(fn, "collect", check(took)):
                     given.clear()
                     self.config(ON, watch={"timeout_sec": limit})
-                    self.assertEqual(self.run_cli("tick")[0], 0)
+                    self.assertEqual(self.run_cli("tick")[:2], (0, ""))
                     self.assertEqual(given, expected)
-        (self.home / "cache" / "field-notes-state.json").unlink()
-        self.assertIn("watch.timeout_sec leaves no time to ask; it takes 156 or more", self.doctor())
+        self.assertIn("raise watch.timeout_sec", self.doctor())
+
+    def test_a_recent_answer_needs_no_time(self):
+        self.tick()
+        self.config(ON, watch={"timeout_sec": 60})
+        self.at("2027-01-02T11:17:00+00:00")
+        self.tick()
+        self.assertEqual(self.shown(), "🧠 Memory: 43 facts · new this week: 3")
+        self.assertNotIn("memory line:", self.doctor())
 
     def test_hermes_without_the_command(self):
         """The holographic memory is not in use, or is older than the command."""

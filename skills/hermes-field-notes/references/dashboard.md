@@ -90,8 +90,9 @@ One line under the notes: how many facts the memory of this agent holds, and how
   other people would see the numbers. If you name another chat, the line goes there with the new message; the old message
   stays in the old chat with the last numbers it had, so delete it.
 - The hourly check asks, every 6 hours or so, before it publishes: after you switch the line on, it appears with the next
-  check, not with `dashboard --publish`. It waits 20 s at most, and asks only when the publication keeps its own 90 s:
-  `watch.timeout_sec` must be 156 or more (180 by default).
+  check, not with `dashboard --publish`. It waits 20 s at most, and asks only when the publication keeps its own 90 s.
+  With the default `watch.timeout_sec` of 180 that leaves 18 s for the check of the core and the notes; if yours takes
+  longer, `doctor` says so, and a higher value helps.
 - No answer: the last numbers stay for a day, then the line goes; the check tries again every hour. When there is nothing
   to count (no store yet, a store for each person or chat, a store outside the home of this agent) the line goes at once.
   Neither raises an alert; `fieldnotes.py doctor` says why under "memory line".
