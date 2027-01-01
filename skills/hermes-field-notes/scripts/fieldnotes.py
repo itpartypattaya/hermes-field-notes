@@ -2559,6 +2559,7 @@ def _cmd_new(ctx, args):
 
 _BLOCK_START = re.compile(r"^(?:\s|>)*(?:[-*+]|\d{1,3}[.)])\s|^\s*\|")  # a list item or a table row, quoted ones too
 _HEADING = re.compile(r"^(#{1,6})\s")
+_FENCE = re.compile(r"^(?:\s|>)*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})([^`]*)$")  # a code block begins or ends
 _SENTENCE_END = re.compile(r"[.;!?…。][)\]»\"'*_`]*\s*$")
 LONG_PARAGRAPH = 4000
 
@@ -2570,10 +2571,18 @@ def text_hash(text):
 
 def marked_paragraphs(text, marks):
     """[(line number, text)] of the paragraphs that hold one of *marks*. A paragraph ends at an empty line, a heading or
-    the next list item. A marked heading brings its whole section: alone it says nothing. Of a paragraph longer than
+    the next list item, but not inside a code block; a marked list item keeps the items under it. A marked heading brings
+    its whole section: alone it says nothing. Of a paragraph longer than
     LONG_PARAGRAPH (the running summary at the top of a log) only the marked lines are taken, each to the end of its
     sentence: every edit elsewhere in it would bring the whole back as new."""
-    out, block, start, section = [], [], 0, 0
+    out, block, start, section, fence = [], [], 0, 0, ""
+
+    def depth(line):
+        return len(line) - len(line.lstrip(" \t>"))
+
+    def belongs(line):
+        return (bool(block) and bool(_BLOCK_START.match(block[0])) and depth(line) > depth(block[0])
+                and any(mark in part for part in block for mark in marks))
 
     def close():
         if sum(map(len, block)) <= LONG_PARAGRAPH:
@@ -2591,11 +2600,16 @@ def marked_paragraphs(text, marks):
         block.clear()
 
     for number, line in enumerate(text.splitlines(), 1):
-        heading = _HEADING.match(line)
-        if section and not (heading and len(heading.group(1)) <= section):
+        edge, in_code = _FENCE.match(line), bool(fence)
+        if edge and not in_code:
+            fence = edge.group(1)
+        elif edge and edge.group(1).startswith(fence) and not edge.group(2).strip():
+            fence = ""
+        heading = None if in_code else _HEADING.match(line)
+        if in_code or section and not (heading and len(heading.group(1)) <= section):
             block.append(line)
             continue
-        if section or heading or not line.strip(" \t>") or _BLOCK_START.match(line):
+        if section or heading or not line.strip(" \t>") or _BLOCK_START.match(line) and not belongs(line):
             close()
             section = len(heading.group(1)) if heading and any(mark in line for mark in marks) else 0
         if not block:
@@ -2616,8 +2630,8 @@ def candidate_files(ctx):
 
 
 def _load_decisions(ctx):
-    """What was decided about the candidates: {"files": {path: when it was first read}, "known": the hashes of what stood
-    in them then, "rejected": hashes}. A damaged file is an error: to start anew would drop what waits unseen."""
+    """What was decided about the candidates: {"files": {path: the marks it was read with}, "known": the hashes of
+    what each mark found in a file when it was first looked for there, "rejected": hashes}. A damaged file is an error: to start anew would drop what waits unseen."""
     path = ctx.store / ".candidates.json"
     if not path.is_file():
         return {"schema_version": SCHEMA_VERSION, "files": {}, "known": [], "rejected": []}
@@ -2637,8 +2651,8 @@ def _save_decisions(ctx, data):
 
 def find_candidates(ctx):
     """(items, problems), the store lock held. An item: {"id", "file", "line", "text", "state"}; its state is `new`,
-    `recorded` (a note was made of it), `rejected`, `old` (it was there when its file was first read) or `secret` (no
-    text then). A file that is read for the first time has only old ones."""
+    `recorded` (a note was made of it), `rejected`, `old` (it was there when its file was first read, or its mark
+    first looked for) or `secret` (no text then). A file that is read for the first time has only old ones."""
     decided = _load_decisions(ctx)
     recorded = {str(note.get("source_hash")) for note in load_notes(ctx)}
     marks = (ctx.cfg.get("candidates") or {}).get("marks") or DEFAULTS["candidates"]["marks"]
@@ -2650,15 +2664,19 @@ def find_candidates(ctx):
             problems.append(f"{name}: cannot be read ({type(exc).__name__}); see candidates.files")
             continue
         found = [(text_hash(part), line, part) for line, part in marked_paragraphs(text, marks)]
-        key = os.path.abspath(path)
-        if key not in decided["files"]:
-            decided["known"] = sorted({*decided["known"], *(h for h, _, _ in found)})
+        key = os.path.normcase(os.path.realpath(path))  # one file, however its path is written
+        seen = decided["files"].get(key, [])
+        fresh = [mark for mark in marks if mark not in seen]
+        if fresh:
+            old = {h for h, _, part in found if not any(mark in part for mark in seen)}
+            decided["known"] = sorted({*decided["known"], *old})
+            what = f" with the mark {', '.join(fresh)}" if seen else ""
             if ctx.read_only:
-                problems.append(f"{name}: not read before; run `candidates` without --read-only to start with it")
+                problems.append(f"{name}: not read before{what}; run `candidates` without --read-only to start with it")
             else:
-                decided["files"][key], changed = iso(now_utc()), True
-                problems.append(f"{name}: read for the first time. The {len(found)} marked paragraph(s) in it count as old; "
-                                "new ones are offered from now on")
+                decided["files"][key], changed = [*seen, *fresh], True
+                problems.append(f"{name}: read for the first time{what}. The {len(old)} marked paragraph(s) in it count as "
+                                "old (`--all` shows them); new ones are offered from now on")
         for h, line, part in found:
             state = ("recorded" if h in recorded else "rejected" if h in decided["rejected"]
                      else "old" if h in decided["known"] else "new")
@@ -2882,6 +2900,10 @@ def cmd_doctor(ctx, args):
     for path, name in candidate_files(ctx):
         if not path.is_file():
             print(f"\ncandidates: {name} is not there; see candidates.files")
+    try:
+        _load_decisions(ctx)
+    except FieldNotesError as exc:  # whoever only counts them has nobody to tell
+        print(f"\ncandidates: {exc}")
     code = patches_exit(results)
     if not core.get("exists"):
         print(f"\ndoctor: Hermes core not found at {ctx.hermes_root} — nothing was checked (--hermes-root)")

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import re
 import subprocess
 import sys
@@ -91,6 +92,13 @@ class FindTest(Candidates):
             "a row of a table": ("| a | b |\n|---|---|\n| 🪤 c | d |\n| e | f |\n", ["| 🪤 c | d |"]),
             "a quote": ("> a\n>\n> - b\n> - 🪤 c\n> d\n>\n> e\n", ["> - 🪤 c\n> d"]),
             "a marked heading has its section": ("## A\n\n### 🪤 B\n\nc\n\n- d 🪤\n#### e\nf\n### G\nh\n", ["### 🪤 B\n\nc\n\n- d 🪤\n#### e\nf"]),
+            "an item with its own list": ("- 🪤 b:\n  - cause\n    c\n  - fix\n- d\n", ["- 🪤 b:\n  - cause\n    c\n  - fix"]),
+            "the same in a quote": ("> 1. 🪤 b:\n>    - cause\n> 2. c\n", ["> 1. 🪤 b:\n>    - cause"]),
+            "code with an empty line in it": ("🪤 It fails:\n```sh\nfoo\n\n# once more\n- bar\n```\nc\n\nd\n",
+                                              ["🪤 It fails:\n```sh\nfoo\n\n# once more\n- bar\n```\nc"]),
+            "a comment in code is no heading": ("```sh\n# 🪤 a\nfoo\n```\n\nb\n\n- 🪤 c\n", ["```sh\n# 🪤 a\nfoo\n```", "- 🪤 c"]),
+            "code in a marked section": ("## 🪤 B\n~~~~\n# x\n~~~\n~~~~\nc\n# D\ne\n", ["## 🪤 B\n~~~~\n# x\n~~~\n~~~~\nc"]),
+            "three backticks in a line are no code block": ("🪤 a\n```b``` c\n\nd\n", ["🪤 a\n```b``` c"]),
             "two in a row": ("- 🪤 a\n- 🪤 b\n", ["- 🪤 a", "- 🪤 b"]),
             "at the very end, no line break": ("x\n\n🪤 a", ["🪤 a"]),
             "nothing": ("a\n\n- b\n", []),
@@ -139,6 +147,29 @@ class FindTest(Candidates):
         later.write_text("🪤 a\n\n🪤 b\n\n🪤 c\n", encoding="utf-8")
         self.assertEqual(self.texts(), ["🪤 c"])
 
+    def test_a_mark_named_later_starts_with_what_stands_there(self):
+        """⚠ has been in the log for years: fifty old lines at once would bury the one that waits."""
+        self.add("- ⚠ old warning\n" + NEW)
+        self.settings(files=["HANDOFF.md"], marks=["🪤", "⚠"])
+        self.assertEqual(json.loads(self.cli("candidates", "--count", "--read-only"))["candidates"], 1)
+        code, out, err = self.run_cli("candidates")
+        self.assertIn("HANDOFF.md: read for the first time with the mark ⚠. The 1 marked paragraph(s)", err)
+        self.assertEqual(self.texts(), [NEW.strip()])        # what waited still waits
+        self.add("- ⚠ new warning\n")
+        self.assertEqual(self.texts(), ["- ⚠ new warning", NEW.strip()])
+
+    def test_the_same_file_by_another_path_is_the_same_file(self):
+        """An agent types the home by hand: read as a new file, it would turn what waits into old ones, for good."""
+        self.add(NEW)
+        if os.name == "nt":
+            other = str(self.home).swapcase()
+        else:
+            other = self.tmp / "link"
+            other.symlink_to(self.home, target_is_directory=True)
+        for argv in (("--hermes-home", str(other)), ()):
+            with self.subTest(argv):
+                self.assertEqual(json.loads(self.cli("candidates", "--count", *argv))["candidates"], 1)
+
     def test_read_only_writes_nothing_and_says_what_it_cannot_know(self):
         (self.store / ".candidates.json").unlink()
         before = self.files_snapshot()
@@ -165,6 +196,9 @@ class FindTest(Candidates):
                 (self.store / ".candidates.json").write_text(broken, encoding="utf-8")
                 self.assertIn("is damaged", self.cli("candidates", code=1))
                 self.assertEqual((self.store / ".candidates.json").read_text(encoding="utf-8"), broken)
+                code, out, err = self.run_cli("doctor")      # the nightly count has nobody to tell
+                self.assertRegex(out, r"candidates: .*is damaged")
+                self.assertIn("doctor:", out)                # and the rest is checked all the same
 
 
 class SecretTest(Candidates):

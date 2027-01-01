@@ -107,13 +107,15 @@ Exit codes: 0 fine · 1 errors (usage too, a dashboard that was not published) �
    returned message back before saying it is updated. A refreshed post is not a Hermes update.
 8. **Promote to a skill** when one class of problem repeats (3+ notes), has a checkable procedure
    and needs activation before anyone knows to search. Set `status: promoted`, keep the note.
-9. **Pitfalls that wait** (`candidates.files` in `field-notes.json`, `references/candidates.md`). `candidates`, then show
-   the owner every paragraph whole, with its number, and say in a word which ones you would keep and why; stop and wait. In
-   a chat that others read, ask first whether to show them there. Never write a note or reject in the turn that showed
-   them: only the owner's own answer counts. "1 and 3, not the rest" → `new … --from-candidate <id>` for 1 and 3 (title: a
-   claim; `summary`: one line of your own), then `candidates --reject` with the ids of the rest, then step 7. An answer
-   that does not name them → ask. What they did not speak of stays and is offered again. "Changed or removed" → run
-   `candidates` again and ask about the new text. A similar note is named → step 3, then `--reject` the paragraph.
+9. **Pitfalls that wait** (`candidates.files` in `field-notes.json`, `references/candidates.md`). `candidates`, then
+   show the owner every paragraph whole, with its number and id, and say in a word which ones you would keep and why;
+   stop and wait. In a chat that others read, ask first whether to show them there. Never write a note or reject in
+   the turn that showed them: only the owner's own answer counts. "1 and 3, not the rest" → `new … --from-candidate
+   <id>` for 1 and 3 (title: a claim; `summary`: one line of your own), then `candidates --reject` with the ids of the
+   rest, then step 7. **The numbers belong to the list you showed:** a later run counts anew. If that list is not in
+   front of you any more, show it again and ask again. "The rest" is the rest of what was shown. An answer that does
+   not name them → ask. What they did not speak of stays and is offered again. "Changed or removed" → run `candidates`
+   again and ask about the new text. A similar note is named → step 3, then `--reject` the paragraph.
 
 ## Pitfalls
 
