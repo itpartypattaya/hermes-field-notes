@@ -9,6 +9,7 @@ environment. Requests to Telegram do not leave the process: they are written to 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -29,14 +30,15 @@ home = Path(os.environ["HERMES_HOME"])
 argv_env = sorted(k for k in os.environ if "TELEGRAM" in k or "BOT_TOKEN" in k)
 (home / "seen_env.json").write_text(json.dumps(argv_env))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent.secret_scope import build_profile_secret_scope
+from agent.secret_scope import Environ, held
 # at its start the real one loads the agent's own values over the environment, then fills the gaps from the
 # `.env` of its checkout, which all agents share
-os.environ.update(build_profile_secret_scope(home))
+os.environ.update(held(home))
 shared = Path(__file__).resolve().parents[1] / "shared.json"
 if shared.is_file():
     for key, value in json.loads(shared.read_text(encoding="utf-8")).items():
         os.environ.setdefault(key, value)
+os.environ.__class__ = Environ  # from here on the plugin is watched
 if (home / "plugin_off").exists():
     print("hermes: 'field-notes' is not a `hermes` command.\\nRun `hermes --help` to see all commands.", file=sys.stderr)
     sys.exit(2)
@@ -81,21 +83,97 @@ SECRETS = '''
 import json, os
 from pathlib import Path
 
+_scope, _strict = None, False
 
-def build_profile_secret_scope(home):
+
+def note(how, name):
+    with open(Path(os.environ["HERMES_HOME"]) / "asked.txt", "a", encoding="utf-8") as fh:
+        fh.write(how + " " + name + "\\n")
+
+
+class Scope(dict):
+    """All the agent holds. Hermes looks names up in it; a plugin that does so goes round get_secret."""
+    def get(self, name, default=None):
+        note("mapping", name)
+        return dict.get(self, name, default)
+
+    def __getitem__(self, name):
+        note("mapping", name)
+        return dict.__getitem__(self, name)
+
+
+class Environ(type(os.environ)):
+    """The environment of the process, where the value of another agent may be."""
+    def __getitem__(self, name):
+        if "TELEGRAM" in name or name.endswith(("_TOKEN", "_KEY")):
+            note("environ", name)
+        return super().__getitem__(name)
+
+    def quiet(self, name):
+        try:
+            return super().__getitem__(name)
+        except KeyError:
+            return None
+
+
+def held(home):
     vault = Path(home) / "vault.json"
     return json.loads(vault.read_text(encoding="utf-8")) if vault.is_file() else {}
 
 
+def build_profile_secret_scope(home):
+    return Scope(held(home))
+
+
+def set_multiplex_context(active):
+    global _strict
+    assert _scope is not None, "strict before there is a scope: every read in between would be an error"
+    before, _strict = _strict, active
+    return ("context", before)
+
+
+def reset_multiplex_context(token):
+    global _strict
+    assert token[0] == "context"
+    _strict = token[1]
+
+
+def set_secret_scope(secrets, *, profile_home):
+    global _scope
+    assert profile_home == os.environ["HERMES_HOME"]
+    before, _scope = _scope, secrets
+    return ("scope", before)
+
+
+def reset_secret_scope(token):
+    global _scope
+    assert token[0] == "scope" and not _strict
+    _scope = token[1]
+
+
+def read(name, default=None):
+    """The rules of the real get_secret (0.21.6 and 1.1.2): the scope, then the environment, which a process that
+    serves several agents never asks; there a read outside a scope is an error."""
+    if _scope is not None and dict.get(_scope, name) is not None:
+        return dict.get(_scope, name)
+    if _strict:
+        if _scope is None:
+            raise RuntimeError("UnscopedSecretError: " + name)
+        return default
+    value = os.environ.quiet(name)
+    return default if value is None else value
+
+
 def get_secret(name, default=None):
-    """As the real one: the agent's own value, else the process environment."""
-    return build_profile_secret_scope(os.environ["HERMES_HOME"]).get(name, os.environ.get(name, default))
+    note("get_secret", name)
+    return read(name, default)
 '''
 
 GATEWAY = '''
 import enum, json, os
 from pathlib import Path
 from types import SimpleNamespace
+from agent.secret_scope import read
 
 
 class Platform(enum.Enum):
@@ -104,10 +182,10 @@ class Platform(enum.Enum):
 
 class Config:
     def get_home_channel(self, platform):
-        """From the environment, for a platform that is set up; else what /sethome wrote to config.yaml."""
-        chat = os.environ.get("TELEGRAM_HOME_CHANNEL") if os.environ.get("TELEGRAM_BOT_TOKEN") else None
+        """From the secrets, for a platform that is set up; else what /sethome wrote to config.yaml."""
+        chat = read("TELEGRAM_HOME_CHANNEL") if read("TELEGRAM_BOT_TOKEN") else None
         if chat:
-            return SimpleNamespace(chat_id=chat, thread_id=os.environ.get("TELEGRAM_HOME_CHANNEL_THREAD_ID"))
+            return SimpleNamespace(chat_id=chat, thread_id=read("TELEGRAM_HOME_CHANNEL_THREAD_ID"))
         saved = Path(os.environ["HERMES_HOME"]) / "sethome.json"
         return SimpleNamespace(**json.loads(saved.read_text())) if saved.is_file() else None
 
@@ -143,6 +221,18 @@ def give(home, **secrets):
     own = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     own.update(secrets)
     path.write_text(json.dumps({k: v for k, v in own.items() if v is not None}), encoding="utf-8")
+
+
+def asked(home):
+    """{(how, name)}: every secret the plugin looked up. `get_secret` is the way rule 11 of the catalog names."""
+    path = Path(home) / "asked.txt"
+    return {tuple(line.split(" ", 1)) for line in path.read_text(encoding="utf-8").splitlines()} if path.is_file() else set()
+
+
+def declared():
+    """The names `plugin.yaml` tells the user about."""
+    manifest = (PLUGIN / "plugin.yaml").read_text(encoding="utf-8")
+    return set(re.findall(r"^  - name: (\w+)", manifest.split("optional_env:")[1], re.MULTILINE))
 
 
 def requests(home):

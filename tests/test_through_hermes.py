@@ -31,6 +31,16 @@ class ThroughHermes(HomeCase):
         self.write_patch("2026-01-01-a", "a.py", ["MARK"], patch_short="Patch A")
         self.config(CHAT)
 
+    def tearDown(self):
+        """Rule 11 of the plugin catalog, in every test here: the plugin reads the names it declares and no others,
+        each through get_secret, never from the environment or from all the secrets of the agent."""
+        try:
+            allowed = {("get_secret", name) for name in fake_hermes.declared()}
+            for path in self.home.rglob("asked.txt"):
+                self.assertLessEqual(fake_hermes.asked(path.parent), allowed)
+        finally:
+            super().tearDown()
+
     def config(self, dashboard, **cfg):
         (self.home / "field-notes.json").write_text(json.dumps({"dashboard": dashboard, **cfg}), encoding="utf-8")
 
@@ -122,6 +132,17 @@ class PublishTest(ThroughHermes):
         self.tick()
         self.assertEqual(self.requests()[0][2]["chat_id"], -1008)
 
+    def test_a_home_channel_written_by_hand(self):
+        self.config({"enabled": True})
+        fake_hermes.give(self.home, TELEGRAM_BOT_TOKEN=TOKEN)
+        (self.home / "sethome.json").write_text(json.dumps({"chat_id": "", "thread_id": "general"}))
+        self.assertIn("no chat", self.tick())
+        (self.home / "sethome.json").write_text(json.dumps({"chat_id": " -1008", "thread_id": "42 "}))
+        proc = self.script("fieldnotes.py", "dashboard", "--publish")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = self.requests()[0][2]
+        self.assertEqual((payload["chat_id"], payload["message_thread_id"]), (-1008, 42))
+
     def test_a_bot_of_its_own_without_the_main_one_keeps_the_home_channel(self):
         self.config({"enabled": True, "bot_token_env": "FIELDNOTES_BOT_TOKEN"})
         fake_hermes.give(self.home, FIELDNOTES_BOT_TOKEN=OTHER, TELEGRAM_HOME_CHANNEL="-1005")
@@ -140,6 +161,21 @@ class PublishTest(ThroughHermes):
         self.tick()
         _, _, payload = self.requests()[0]
         self.assertEqual((payload["chat_id"], payload["message_thread_id"]), (-1005, 7))
+
+    def test_every_declared_name_is_used(self):
+        """What the plugin page promises is what happens; tearDown watches the other direction."""
+        self.config({"enabled": True})
+        fake_hermes.give(self.home, TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_HOME_CHANNEL="-1005")
+        self.tick()
+        self.config({"enabled": True, "bot_token_env": "FIELDNOTES_BOT_TOKEN"})
+        self.tick()
+        self.assertEqual({name for _, name in fake_hermes.asked(self.home)}, fake_hermes.declared())
+
+    def test_a_home_topic_that_is_no_number(self):
+        self.config({"enabled": True})
+        fake_hermes.give(self.home, TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_HOME_CHANNEL="-1005", TELEGRAM_HOME_CHANNEL_THREAD_ID="general")
+        self.assertIn("topic of the Telegram home channel must be a number", self.tick())
+        self.assertEqual(self.requests(), [])
 
     def test_the_chosen_agent_does_not_take_the_place_of_the_default_one(self):
         """`hermes profile use work` must not send the default agent's dashboard with the bot of `work`."""
@@ -224,6 +260,14 @@ class HermesIsNotThereTest(ThroughHermes):
     def test_a_half_finished_update(self):
         fake_hermes.write(self.core, broken=True)
         self.lose_the_patch("a_module_the_update_removed")
+
+    def test_started_by_a_python_that_has_no_hermes(self):
+        """`hermes` is not on PATH and the script was typed with the Python of the system."""
+        shutil.rmtree(self.core / "hermes_cli")
+        proc = self.script("fieldnotes.py", "dashboard", "--publish")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("No module named 'hermes_cli'", proc.stderr)
+        self.assertIn("if this is not the Python of Hermes, use that one or add `hermes` to PATH", proc.stderr)
 
     def test_the_plugin_is_switched_off(self):
         (self.home / "plugin_off").touch()
@@ -333,12 +377,6 @@ class PackageTest(unittest.TestCase):
         skill = (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
         found = {re.search(r"^version: \"?([\d.]+)", text, re.MULTILINE).group(1) for text in (manifest, skill)}
         self.assertEqual(found, {fn.VERSION})
-
-    def test_every_secret_the_command_may_read_is_declared(self):
-        manifest = (fake_hermes.PLUGIN / "plugin.yaml").read_text(encoding="utf-8")
-        declared = set(re.findall(r"^  - name: (\w+)", manifest.split("optional_env:")[1], re.MULTILINE))
-        self.assertEqual(declared, set(fn.TOKEN_NAMES))
-
 
 if __name__ == "__main__":
     unittest.main()

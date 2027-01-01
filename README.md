@@ -66,6 +66,11 @@ alerts go, `install_cron.py --deliver telegram`, because the skill alone cannot 
 hermes skills install itpartypattaya/hermes-field-notes/skills/hermes-field-notes
 ```
 
+**From the skill (1.4 or older) to the plugin:** after enabling the plugin remove the old copy of the skill,
+or the agent sees two skills of the same name, one with the old code: `hermes skills uninstall
+hermes-field-notes`, or delete `~/.hermes/skills/hermes-field-notes` if you copied it by hand. Your notes,
+`field-notes.json` and the pinned message are kept elsewhere and stay. Then run the plugin's `install.py` as below.
+
 Then set up the store and config, and check the result (for the skill alone the scripts live in
 `~/.hermes/skills/hermes-field-notes/scripts/` instead):
 
@@ -158,8 +163,8 @@ false green. Details: [`note-format.md`](skills/hermes-field-notes/references/no
 - `--read-only` on `doctor`, `patches`, `drift`, `lint`, `dashboard --format` guarantees no writes
   and no network; `tick` (the cron entry point) refuses it.
 - Network: the Telegram Bot API, only when the dashboard is enabled and only to the chat you set
-  (Hermes hands the bot token to the plugin's `hermes field-notes` command; the scripts never see it,
-  read no `.env` and take no token from the environment); and the
+  (the plugin's `hermes field-notes` command gets the bot token from Hermes, for this agent only; the
+  scripts never see it, read no `.env` and take no token from the environment); and the
   public GitHub API, without credentials, a few requests every 12 hours to compare your core with
   the latest release (`upstream.check: false` turns off only these GitHub requests).
 - What goes to Telegram is masked for obvious secrets; a patch note that holds one appears there by its

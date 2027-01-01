@@ -28,6 +28,7 @@ import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
 import hashlib  # noqa: E402
 import html  # noqa: E402
+import http.client  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
@@ -837,7 +838,7 @@ def previous_core(state, core):
 def safe_target(root, rel):
     """Resolved path of `rel` inside `root`, or None if it escapes the root."""
     rel = str(rel or "").replace("\\", "/")
-    if not rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel) or ".." in rel.split("/"):
+    if not rel or "\0" in rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel) or ".." in rel.split("/"):
         return None
     root_res = Path(root).resolve()
     path = (Path(root) / rel)
@@ -1033,7 +1034,13 @@ def check_patches(ctx, notes, core):
     results = []
     for note in notes:
         if note.is_patch and note.is_live:
-            results.append(check_patch(note, core, ctx.hermes_root))
+            try:
+                results.append(check_patch(note, core, ctx.hermes_root))
+            except (OSError, ValueError, RuntimeError) as exc:
+                # a path no system takes, a number too long, endless nesting, a link to itself: the other patches
+                # are still checked
+                results.append({"id": note.id, "short": note.id, "kind": str(note.get("patch_kind")), "status": "UNKNOWN",
+                                "reason": "bad_checks", "evidence": [f"{note.checks_path.name}: {exc}"[:200]], "targets": []})
             continue
         why = _broken_patch_note(note)
         if why:
@@ -1159,7 +1166,7 @@ def lint(ctx, notes, core=None):
             else:
                 try:
                     problems = validate_checks(json.loads(note.checks_path.read_text(encoding="utf-8-sig")))
-                except ValueError as exc:
+                except (ValueError, RuntimeError) as exc:
                     problems = [f"not valid JSON: {exc}"]
                 for p in problems:
                     out.append(("error", f"notes/{note.checks_path.name}", p))
@@ -1378,19 +1385,19 @@ def fetch_upstream(ctx, core):
     up = ctx.cfg.get("upstream") or {}
     repo = str(up.get("repo") or "NousResearch/hermes-agent")
     branch = str(up.get("branch") or "main")
-    releases = GITHUB_GET(f"repos/{repo}/releases?per_page=10")
-    latest = next((r for r in releases if not r.get("draft") and not r.get("prerelease")), None)
-    info = {"latest": None, "relation": None, "behind_release": None, "behind_main": None}
-    if latest:
-        info["latest"] = {"tag": latest.get("tag_name"), "version": _release_version(latest),
-                          "date": str(latest.get("published_at") or "")[:10]}
+    # Not the first full release in the list: Hermes adds a canary almost daily, and they push it off the page.
+    # No release or no such repository is a 404 and so an error: the last good answer stays.
+    latest = GITHUB_GET(f"repos/{repo}/releases/latest")
+    info = {"latest": {"tag": latest.get("tag_name"), "version": _release_version(latest),
+                       "date": str(latest.get("published_at") or "")[:10]},
+            "relation": None, "behind_release": None, "behind_main": None}
     sha = core.get("identity") if core.get("identity_source") in ("git", "stamp") else None
-    cmp = _compare(repo, latest["tag_name"], sha) if sha and latest else None
+    cmp = _compare(repo, latest["tag_name"], sha) if sha else None
     if cmp is not None:
         info["relation"] = {"identical": "same", "ahead": "newer", "behind": "older",
                             "diverged": "diverged"}.get(cmp.get("status"))
         info["behind_release"] = cmp.get("behind_by")
-    elif latest and version_tuple(core_version(core)) and version_tuple(info["latest"]["version"]):
+    elif version_tuple(core_version(core)) and version_tuple(info["latest"]["version"]):
         mine, theirs = version_tuple(core_version(core)), version_tuple(info["latest"]["version"])
         info["relation"] = "same" if mine == theirs else ("newer" if mine > theirs else "older")
     cmp = _compare(repo, sha, branch) if sha and cmp is not None else None
@@ -1825,26 +1832,36 @@ class BotApi:
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
+                body = self._object(resp)
         except urllib.error.HTTPError as exc:
             try:
-                body = json.loads(exc.read().decode("utf-8"))
+                body = self._object(exc)
             except Exception:  # noqa: BLE001
-                body = {"description": f"HTTP {exc.code}"}
-            retry = (body.get("parameters") or {}).get("retry_after")
+                body = {}
+            parameters = body.get("parameters")
+            retry = parameters.get("retry_after") if isinstance(parameters, dict) else None
             raise TelegramError(self._mask(body.get("description") or f"HTTP {exc.code}"), exc.code, retry)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            # The request may or may not have reached Telegram.
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            # No answer, half of one, or the page of a proxy: the request may or may not have reached Telegram.
             raise TelegramError(self._mask(f"network: {type(exc).__name__}"), None, None, uncertain=True)
         if not body.get("ok"):
             raise TelegramError(self._mask(body.get("description") or "not ok"), body.get("error_code"))
         return body.get("result")
 
+    @staticmethod
+    def _object(resp):
+        """Telegram always answers with a JSON object that says "ok"; ValueError for anything else, which a proxy sent."""
+        body = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(body, dict) or "ok" not in body:
+            raise ValueError("not an answer of Telegram")
+        return body
+
     def _mask(self, text):
         return str(text).replace(self.token, "<token>") if self.token else str(text)
 
 
-# The names `plugin.yaml` declares: Hermes gives the plugin these and no others.
+# The bot of the dashboard is one of these. `plugin.yaml` declares them, and with them the home channel: what
+# `command.py` reads, and nothing else.
 TOKEN_NAMES = ("TELEGRAM_BOT_TOKEN", "FIELDNOTES_BOT_TOKEN")
 TOKEN_SHAPE = re.compile(r"\d+:[A-Za-z0-9_-]+")
 PUBLISH_TIMEOUT = 90
@@ -1910,6 +1927,8 @@ def run_hermes(ctx, *argv, timeout=PUBLISH_TIMEOUT):
                               "`hermes plugins enable hermes-field-notes`")
     said = err.strip().splitlines()
     problem = said[-1].removeprefix("fieldnotes: ") if said else f"hermes exited with {proc.returncode}"
+    if not found and "No module named" in problem:
+        problem += "; if this is not the Python of Hermes, use that one or add `hermes` to PATH"
     return proc.returncode, out, mask_secrets(problem)[:300]
 
 

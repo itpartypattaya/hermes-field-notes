@@ -22,3 +22,9 @@ optional_env:
   - name: FIELDNOTES_BOT_TOKEN
     description: "Optional: another bot for the dashboard (\"bot_token_env\": \"FIELDNOTES_BOT_TOKEN\" in field-notes.json)."
     secret: true
+  - name: TELEGRAM_HOME_CHANNEL
+    description: "The Telegram home channel of this agent (/sethome). The dashboard goes there when field-notes.json names no chat; status says whether there is one."
+    secret: false
+  - name: TELEGRAM_HOME_CHANNEL_THREAD_ID
+    description: "The forum topic of that home channel, if it has one."
+    secret: false
