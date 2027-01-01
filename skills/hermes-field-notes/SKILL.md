@@ -1,7 +1,7 @@
 ---
 name: hermes-field-notes
 description: "Record Hermes bugs and pitfalls; check local core patches."
-version: 1.7.0
+version: 1.8.0
 author: "Anton Vaskov (itpartypattaya), https://t.me/passone"
 license: MIT
 compatibility: Hermes Agent >= 0.21.6 (scripts checked against 1.1.2, pitfalls against 0.22.0)

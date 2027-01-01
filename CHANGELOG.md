@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 — 2027-01-02
 
 - **Pitfalls from a log you keep anyway become notes.** Name the files in `candidates.files` and mark a pitfall with 🪤
   there. `candidates` shows the new marked paragraphs word for word; `new … --from-candidate <id>` makes a note of the one
