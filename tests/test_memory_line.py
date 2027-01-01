@@ -56,11 +56,11 @@ class MemoryLine(ThroughHermes):
 
 
 class SwitchTest(MemoryLine):
-    def test_switched_on_it_stands_under_the_notes(self):
+    def test_switched_on_it_stands_after_the_notes(self):
         self.assertEqual(self.tick(), "")
         self.assertEqual(self.shown(), "🧠 Memory: 43 facts · new this week: 3")
-        lines = self.requests()[0][2]["text"].splitlines()
-        self.assertIn("📒", lines[next(i for i, line in enumerate(lines) if "🧠" in line) - 1])
+        parts = self.requests()[0][2]["text"].split("\n\n")
+        self.assertIn("📒", parts[next(i for i, part in enumerate(parts) if "🧠" in part) - 1])
         self.assertEqual(fake_hermes.memory_questions(self.home), [["stats", "--home", str(self.home)]])
         self.assertNotIn("memory line:", self.doctor())
 

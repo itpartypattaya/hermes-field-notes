@@ -126,9 +126,8 @@ Tracked since 20.12.2026
 ✅ Working — 1:
 • Replies stay in the forum topic they came from
 
-📒 Notes: 3 · +0 this month
+📒 Notes: 3
 
-✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided
 Checked 20.12 10:00 (UTC) · refreshed hourly
 
 changes since the last check:

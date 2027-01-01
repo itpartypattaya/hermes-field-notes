@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **A calmer dashboard, for a phone.** When every patch works, the heading says so and the list is folded; what is lost,
+  undecided or fixed in Hermes stays open. The notes list what is there to do on lines of their own. The installed version
+  and its age share a line, a new release is a short line, and the legend is gone: every icon has its words next to it.
+- A word like `/new` in the description of a patch is no longer a command that a tap sends to the chat.
+- "4 days ago" instead of "4 d ago", in Russian with the right form of the word. "+0 this month" is left out.
+
 ## 1.6.0 — 2027-01-02
 
 - **A line about the agent's memory on the pinned dashboard**: «🧠 Memory: 43 facts · new this week: 3». Off by default;

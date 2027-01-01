@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import http.client
 import io
 import json
@@ -69,8 +70,51 @@ class RenderTest(HomeCase):
         self.assertIn("• Codex &lt;429&gt; &amp; auth shown right", text)     # patch_what wins over patch_short
         self.assertIn('<a href="https://github.com/NousResearch/hermes-agent/issues/42">#42</a>', text)
         self.assertLess(text.index("Missing one"), text.index("Codex"))     # problems first
-        self.assertIn("✅ works · ❌ lost after an update", text)            # the legend
         self.assertEqual(len(re.findall("<b>", text)), len(re.findall("</b>", text)))
+
+    def test_what_works_takes_one_line_and_folds(self):
+        """The owner reads it on a phone: nine working patches took half of the screen, each of them already counted in
+        the heading. Three or fewer stay open; what is broken is never folded."""
+        (self.core / "b.py").write_text("MARK", encoding="utf-8")
+        for i in range(1, 3):
+            self.write_patch(f"2026-01-1{i}-more", "a.py", ["MARK"], patch_short=f"More {i}")
+            text = fn.render(*self.report())[0]
+            self.assertIn(f"<b>🩹 My patches: {i + 2} · all work ✅</b>", text)
+            self.assertEqual("<blockquote expandable>• " in text, i == 2)
+            self.assertNotIn("Working —", text)
+        (self.core / "b.py").write_text("", encoding="utf-8")
+        text = fn.render(*self.report())[0]
+        self.assertIn("<b>🩹 My patches: 4</b>\n❌ Lost after an update — 1, re-apply:\n• Missing one\n✅ Working — 3:\n• ", text)
+        for name in ("02-miss", "11-more", "12-more"):
+            (self.store / "notes" / f"2026-01-{name}.md").unlink()
+        self.assertIn("🩹 Мои патчи: 1 · работает ✅", fn.render(*self.report(language="ru"))[0])
+
+    def test_a_command_in_a_label_is_not_a_button(self):
+        """Telegram turns a bare /new into a command, and a tap on it would send it to the chat: a new session."""
+        for label, shown in (("/new in a group", "• <code>/new</code> in a group"), ("Ask (/stop) twice", "• Ask (<code>/stop</code>) twice"),
+                             ("and/or, 24/7, ~/.hermes/a.py, /etc/hosts", "• and/or, 24/7, ~/.hermes/a.py, /etc/hosts")):
+            with self.subTest(label=label):
+                self.write_patch("2026-01-01-ok", "a.py", ["MARK"], patch_short="x", patch_what=label)
+                ctx, report = self.report()
+                self.assertIn(shown + "\n", fn.render(ctx, report)[0])
+                self.assertIn("• " + label + "\n", fn.render(ctx, report, "text")[0])
+
+    def test_the_installed_version_and_its_age_in_one_line(self):
+        ctx, report = self.report(language="ru", timezone="UTC")
+        for days, ago in ((0, "сегодня"), (1, "вчера"), (4, "4 дня назад"), (11, "11 дней назад"), (21, "21 день назад")):
+            at = fn.now_utc() - dt.timedelta(days=days)
+            report["core"].update(installed_at=fn.iso(at), installed_source="bootstrap")
+            self.assertIn(f"\nВерсия 0.21.5 · установлена {at:%d.%m.%Y}, {ago}\n", fn.render(ctx, report)[0])
+        report["upstream"] = {"enabled": True, "relation": "same", "latest": {"version": "0.21.5", "date": "2026-09-24"}}
+        self.assertIn(f"\nУстановлена {at:%d.%m.%Y} — 21 день назад\n", fn.render(ctx, report)[0])  # the release date is there
+
+    def test_notes_say_what_is_there_to_do(self):
+        ctx, report = self.report(language="ru")
+        report["notes"] = {"total": 63, "new_30d": 19, "stale": 9, "unconfirmed": 2}
+        self.assertIn("\n\n<b>📒 Заметки: 63</b> · +19 за месяц\n• перепроверить после обновления: 9\n• не подтверждено: 2\n\n",
+                      fn.render(ctx, report)[0])
+        report["notes"] = {"total": 63, "new_30d": 0, "stale": 0, "unconfirmed": 0}
+        self.assertIn("\n\n<b>📒 Заметки: 63</b>\n\n", fn.render(ctx, report)[0])
 
     def test_ok_verdict_and_attention(self):
         (self.core / "b.py").write_text("MARK", encoding="utf-8")
@@ -89,7 +133,7 @@ class RenderTest(HomeCase):
         ctx, report = self.report(upstream=up)
         text = fn.render(ctx, report)[0]
         self.assertIn("🆕 Hermes 0.22.0 is out", text.split("\n")[0])
-        self.assertIn("<b>🆕 New release: 0.22.0 (05.10.2026) — you are on 0.21.5</b>", text)
+        self.assertIn("🆕 New release 0.22.0 of 05.10.2026\n", text)
         self.assertIn("main has moved on by 3 285 commits", text)
         up = {"enabled": True, "relation": "newer", "behind_main": 10,
               "latest": {"tag": "v2026.9.24", "version": "0.21.5", "date": "2026-09-24"}}
@@ -121,7 +165,6 @@ class RenderTest(HomeCase):
         text, _ = fn.render(ctx, report, "telegram")
         self.assertIn("Мои патчи: 2", text)
         self.assertIn("Слетели после обновления — 1", text)
-        self.assertIn("работает · ❌ слетел после обновления", text)
         plain, _ = fn.render(ctx, report, "text")
         self.assertNotIn("<b>", plain)
         md, _ = fn.render(ctx, report, "md")

@@ -1475,9 +1475,10 @@ STRINGS = {
         "w_drift": "{n} core edit(s) without a patch note", "w_core": "core not found",
         "core": "⚙️ Hermes core", "version_release": "Version {v} · release of {d}",
         "version_main": "Version {v} · build from main of {d}", "version_plain": "Version {v}",
+        "version_installed": "Version {v} · installed {d}, {ago}",
         "installed": "Installed {d} — {ago}", "seen_since": "Tracked since {d}",
         "rel_same": "Latest release: you have it ✅", "rel_newer": "Newer than the latest release {v} ({d})",
-        "rel_older": "🆕 New release: {v} ({d}) — you are on {mine}",
+        "rel_older": "🆕 New release {v} of {d}",
         "rel_diverged": "Branch differs from release {v} ({d})",
         "main_behind": "main has moved on by {n} {w} since your build", "w_commit": ("commit", "commits"),
         "main_same": "Same commit as current main",
@@ -1487,7 +1488,7 @@ STRINGS = {
         "commits_unchecked": "Commits after {tag}: {n} — cannot tell yours from Hermes' own, the checkout has no origin/{branch}",
         "drift_no_git": "Core edits are not checked: the core is not a git checkout",
         "drift_git_failed": "Core edits are not checked: git failed",
-        "patches": "🩹 My patches: {n}", "no_patches": "🩹 No patches — the core is unmodified",
+        "patches": "🩹 My patches: {n}", "patches_ok": "🩹 My patches: {n} · {w} ✅", "w_all_ok": ("works", "all work"), "no_patches": "🩹 No patches — the core is unmodified",
         "no_patch_notes": "🩹 No patch notes", "patches_unchecked": "🩹 My patches: {n} — not checked, the core was not found",
         "secret": "⚠️ its note holds something like a secret: text hidden, run fieldnotes lint",
         "g_MISSING": "❌ Lost after an update — {n}, re-apply:", "g_UNKNOWN": "❔ Could not check — {n}:",
@@ -1499,9 +1500,8 @@ STRINGS = {
         "notes": "📒 Notes: {n}", "n_new": "+{n} this month", "n_stale": "re-check after the update: {n}",
         "n_unc": "unconfirmed: {n}",
         "memory": "🧠 Memory: {n} {w}", "w_fact": ("fact", "facts"), "m_new": "new this week: {n}",
-        "legend": "✅ works · ❌ lost after an update · ⬆️ fixed in Hermes itself · ❔ check undecided",
         "footer": "Checked {when} · refreshed hourly", "footer_lint": " · ⚠️ errors in notes: {n} (fieldnotes lint)",
-        "ago_days": "{n} d ago", "ago_today": "today", "ago_1": "yesterday", "tz_note": " (UTC)",
+        "ago_days": "{n} {w} ago", "w_day": ("day", "days"), "ago_today": "today", "ago_1": "yesterday", "tz_note": " (UTC)",
         "a_core_changed": "🔄 Hermes core updated: {old} ({old_short}) → {new} ({new_short})",
         "a_core_rollback": "↩️ Hermes core rolled back: {old} ({old_short}) → {new} ({new_short})",
         "a_patch_MISSING": "❌ Patch «{p}» is lost — re-apply it: {cmd}",
@@ -1529,9 +1529,10 @@ STRINGS = {
         "w_drift": "правок ядра без описания: {n}", "w_core": "ядро не найдено",
         "core": "⚙️ Ядро Hermes", "version_release": "Версия {v} · релиз от {d}",
         "version_main": "Версия {v} · сборка из main от {d}", "version_plain": "Версия {v}",
+        "version_installed": "Версия {v} · установлена {d}, {ago}",
         "installed": "Установлена {d} — {ago}", "seen_since": "Отслеживается с {d}",
         "rel_same": "Последний релиз: он и стоит ✅", "rel_newer": "Новее последнего релиза {v} (от {d})",
-        "rel_older": "🆕 Вышел релиз {v} (от {d}) — у тебя {mine}",
+        "rel_older": "🆕 Вышел релиз {v} от {d}",
         "rel_diverged": "Ветка расходится с релизом {v} (от {d})",
         "main_behind": "Свежий main ушёл вперёд на {n} {w}", "w_commit": ("коммит", "коммита", "коммитов"),
         "main_same": "Совпадает с текущим main",
@@ -1541,7 +1542,7 @@ STRINGS = {
         "commits_unchecked": "Коммитов после {tag}: {n} — не отличить свои от коммитов Hermes, в копии нет origin/{branch}",
         "drift_no_git": "Правки ядра не проверяются: ядро — не git-чекаут",
         "drift_git_failed": "Правки ядра не проверены: сбой git",
-        "patches": "🩹 Мои патчи: {n}", "no_patches": "🩹 Своих патчей нет — ядро без правок",
+        "patches": "🩹 Мои патчи: {n}", "patches_ok": "🩹 Мои патчи: {n} · {w} ✅", "w_all_ok": ("работает", "все работают"), "no_patches": "🩹 Своих патчей нет — ядро без правок",
         "no_patch_notes": "🩹 Описаний патчей нет", "patches_unchecked": "🩹 Мои патчи: {n} — не проверены, ядро не найдено",
         "secret": "⚠️ в заметке похоже на секрет: текст скрыт, запусти fieldnotes lint",
         "g_MISSING": "❌ Слетели после обновления — {n}, переприменить:", "g_UNKNOWN": "❔ Не удалось проверить — {n}:",
@@ -1553,9 +1554,8 @@ STRINGS = {
         "notes": "📒 Заметки: {n}", "n_new": "+{n} за месяц", "n_stale": "перепроверить после обновления: {n}",
         "n_unc": "не подтверждено: {n}",
         "memory": "🧠 Память: {n} {w}", "w_fact": ("факт", "факта", "фактов"), "m_new": "новых за неделю: {n}",
-        "legend": "✅ работает · ❌ слетел после обновления · ⬆️ исправлено в самом Hermes · ❔ проверка не уверена",
         "footer": "Проверено {when} · обновляется каждый час", "footer_lint": " · ⚠️ ошибок в заметках: {n} (fieldnotes lint)",
-        "ago_days": "{n} дн назад", "ago_today": "сегодня", "ago_1": "вчера", "tz_note": " (UTC)",
+        "ago_days": "{n} {w} назад", "w_day": ("день", "дня", "дней"), "ago_today": "сегодня", "ago_1": "вчера", "tz_note": " (UTC)",
         "a_core_changed": "🔄 Ядро Hermes обновлено: {old} ({old_short}) → {new} ({new_short})",
         "a_core_rollback": "↩️ Ядро Hermes откатилось: {old} ({old_short}) → {new} ({new_short})",
         "a_patch_MISSING": "❌ Патч «{p}» слетел — переприменить: {cmd}",
@@ -1694,7 +1694,7 @@ def _ago(ctx, ts):
     s = STRINGS[ctx.lang]
     if days <= 0:
         return s["ago_today"]
-    return s["ago_1"] if days == 1 else s["ago_days"].format(n=days)
+    return s["ago_1"] if days == 1 else s["ago_days"].format(n=days, w=_plural(days, s["w_day"]))
 
 
 def _issue_ref(url):
@@ -1729,6 +1729,9 @@ def render(ctx, report, fmt="telegram"):
         bold = lambda t: f"**{t}**"  # noqa: E731
     else:
         bold = lambda t: t  # noqa: E731
+    def label(text):
+        """A word like /new in a label: Telegram would make it a command that a tap sends to the chat."""
+        return re.sub(r"(?<![\w/~.])(/[A-Za-z]\w*)(?![\w/.-])", r"<code>\1</code>", esc(text)) if tg else esc(text)
     core, up, pt, nt = report["core"], report["upstream"], report["patches"], report["notes"]
 
     # 1. verdict line — what the pinned bar shows
@@ -1761,7 +1764,11 @@ def render(ctx, report, fmt="telegram"):
         if core.get("installed_at"):
             ts = parse_ts(core["installed_at"])
             if core.get("installed_source") == "bootstrap":
-                lines.append(esc(s["installed"].format(d=_fmt_day(ctx.local(ts).date().isoformat()), ago=_ago(ctx, ts))))
+                when = {"d": _fmt_day(ctx.local(ts).date().isoformat()), "ago": _ago(ctx, ts)}
+                if build:
+                    lines.append(esc(s["installed"].format(**when)))
+                else:  # both fit one line of a phone
+                    lines[-1] = esc(s["version_installed"].format(v=core["version"], **when))
             else:
                 lines.append(esc(s["seen_since"].format(d=_fmt_day(ctx.local(ts).date().isoformat()))))
         if up.get("enabled"):
@@ -1772,8 +1779,7 @@ def render(ctx, report, fmt="telegram"):
             elif rel == "newer" and latest:
                 lines.append(esc(s["rel_newer"].format(v=latest["version"], d=_fmt_day(latest["date"]))))
             elif rel == "older" and latest:
-                lines.append(bold(esc(s["rel_older"].format(v=latest["version"], d=_fmt_day(latest["date"]),
-                                                            mine=core["version"]))))
+                lines.append(esc(s["rel_older"].format(v=latest["version"], d=_fmt_day(latest["date"]))))
             elif rel == "diverged" and latest:
                 lines.append(esc(s["rel_diverged"].format(v=latest["version"], d=_fmt_day(latest["date"]))))
             if up.get("behind_main"):
@@ -1798,16 +1804,18 @@ def render(ctx, report, fmt="telegram"):
         lines.append(esc(s["w_core"]))
     sections = [first, "\n".join(lines)]
 
-    # 3. patches, grouped; the OK list folds away when long
+    # 3. patches, grouped; what works folds away: the eye should stop at what does not
     if pt["total"]:
-        block = [bold(esc(s["patches"].format(n=pt["total"])))]
+        fine = pt["counts"]["OK"] == pt["total"]
+        block = [bold(esc(s["patches_ok" if fine else "patches"].format(
+            n=pt["total"], w=_plural(pt["total"], s["w_all_ok"]) if fine else "")))]
         for status in ("MISSING", "UNKNOWN", "UPSTREAMED", "OK", "N/A"):
             group = [r for r in pt["rows"] if r["status"] == status]
             if not group:
                 continue
             items = []
             for r in group:
-                item = "• " + esc(r["label"]) + (" — " + esc(s["secret"]) if r["secret"] else "")
+                item = "• " + label(r["label"]) + (" — " + esc(s["secret"]) if r["secret"] else "")
                 if r.get("reason"):
                     item += " — " + esc(s.get("r_" + r["reason"], r["reason"]))
                 ref = _issue_ref(r.get("upstream"))
@@ -1815,8 +1823,9 @@ def render(ctx, report, fmt="telegram"):
                     item += (f' <a href="{html.escape(mask_secrets(r["upstream"]))}">{esc(ref)}</a>'
                              if tg and r["upstream"].startswith("http") else f" {esc(ref)}")
                 items.append(item)
-            block.append(esc(s["g_" + status].format(n=len(group))))
-            if tg and status in ("OK", "N/A") and len(items) > 15:
+            if not fine:
+                block.append(esc(s["g_" + status].format(n=len(group))))
+            if tg and status in ("OK", "N/A") and len(items) > 3:
                 block.append("<blockquote expandable>" + "\n".join(items) + "</blockquote>")
             else:
                 block.extend(items)
@@ -1828,24 +1837,24 @@ def render(ctx, report, fmt="telegram"):
                  and report["drift"].get("local_commits") == 0)
         sections.append(bold(esc(s["no_patches" if clean else "no_patch_notes"])))
 
-    # 4. notes, one line
-    parts = [s["n_new"].format(n=nt["new_30d"])]
+    # 4. notes, and under them what is there to do
+    lines = [bold(esc(s["notes"].format(n=nt["total"])))]
+    if nt["new_30d"]:
+        lines[0] += " · " + esc(s["n_new"].format(n=nt["new_30d"]))
     if nt["stale"]:
-        parts.append(s["n_stale"].format(n=nt["stale"]))
+        lines.append("• " + esc(s["n_stale"].format(n=nt["stale"])))
     if nt["unconfirmed"]:
-        parts.append(s["n_unc"].format(n=nt["unconfirmed"]))
-    sections.append(bold(esc(s["notes"].format(n=nt["total"]))) + " · " + esc(" · ".join(parts)))
+        lines.append("• " + esc(s["n_unc"].format(n=nt["unconfirmed"])))
+    sections.append("\n".join(lines))
 
-    # 5. memory, one line under it
+    # 5. memory, one line
     memory, memory_line = report.get("memory") or {}, ""
     if "current" in memory:
         memory_line = bold(esc(s["memory"].format(n=_num(memory["current"]), w=_plural(memory["current"], s["w_fact"]))))
         if memory["new_7d"]:
             memory_line += " · " + esc(s["m_new"].format(n=_num(memory["new_7d"])))
-        sections[-1] += "\n" + memory_line
+        sections.append(memory_line)
 
-    legend = esc(s["legend"])
-    sections.append(f"<i>{legend}</i>" if tg else (f"_{legend}_" if fmt == "md" else legend))
     content = "\n\n".join(sections)
 
     footer = s["footer"].format(when=_fmt_dt(ctx, parse_ts(report["generated_at"])))
@@ -1853,7 +1862,7 @@ def render(ctx, report, fmt="telegram"):
     if lint_n:
         footer += s["footer_lint"].format(n=lint_n)
     footer = f"<i>{esc(footer)}</i>" if tg else (f"_{footer}_" if fmt == "md" else footer)
-    text = content + "\n" + footer
+    text = content + "\n\n" + footer
 
     # Telegram allows 4096 characters; fold the longest group if needed
     limit = 4000
