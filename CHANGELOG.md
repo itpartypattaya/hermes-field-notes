@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 — 2027-01-02
 
 - **A calmer dashboard, for a phone.** When every patch works, the heading says so and the list is folded; what is lost,
   undecided or fixed in Hermes stays open. The notes list what is there to do on lines of their own. The installed version
