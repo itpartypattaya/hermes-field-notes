@@ -41,6 +41,9 @@ This skill gives the agent one place for both, and makes the patch half checkabl
   plus a one-line alert only when something changes. Runs as a `no_agent` cron job — no model call,
   no tokens. With `"memory": true` it also says how many facts the agent's
   [holographic memory](https://github.com/itpartypattaya/hermes-plugin-holographic) holds.
+- **Pitfalls from your own log.** Mark a pitfall with 🪤 in a hand-over file or a journal, and `candidates` offers the
+  new ones word for word. You say which become notes; the rest is not offered again
+  ([`candidates.md`](skills/hermes-field-notes/references/candidates.md)).
 - **Upstream drafts.** `issue-draft <id>` turns a bugfix note into a masked issue draft. Posting is
   always the human's call.
 

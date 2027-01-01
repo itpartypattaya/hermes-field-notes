@@ -9,6 +9,8 @@ description: >
   which posts, edits and pins the dashboard message with the bot token Hermes holds; no tools, no hooks.
   With "memory": true the dashboard also shows two numbers of the holographic memory: how many facts it
   holds and how many are new in a week (from hermes holographic stats, no text of a fact). Off by default.
+  hermes field-notes candidates prints how many marked pitfalls of the files you name wait for a decision; a
+  number, no text.
   Network: api.telegram.org, only for an enabled dashboard and only to its chat; api.github.com without
   credentials.
 author: itpartypattaya

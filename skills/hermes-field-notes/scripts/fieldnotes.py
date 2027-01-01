@@ -37,6 +37,7 @@ import shlex  # noqa: E402
 import shutil  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
+import textwrap  # noqa: E402
 import time  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
@@ -73,6 +74,7 @@ DEFAULTS = {
     "dashboard": {"enabled": False, "chat_id": "", "thread_id": "", "pin": True,
                   "bot_token_env": "TELEGRAM_BOT_TOKEN", "freshness_hours": 6, "memory": False},
     "alerts": {"repeat_hours": 24},
+    "candidates": {"files": [], "marks": ["🪤"]},
     "watch": {"timeout_sec": 180},
     "upstream": {"check": True, "repo": "NousResearch/hermes-agent", "branch": "main", "check_hours": 12},
 }
@@ -166,7 +168,7 @@ def _config_problems(cfg):
     """Values of a wrong JSON type, each with its path. A string is never read as a switch: "false" is
     true in Python, and `enabled`, `pin`, `memory` and `check` decide what leaves this machine."""
     out = []
-    for section in ("drift", "dashboard", "alerts", "watch", "upstream"):
+    for section in ("drift", "dashboard", "alerts", "candidates", "watch", "upstream"):
         if not isinstance(cfg.get(section), (dict, type(None))):
             out.append(f"{section} must be an object")
 
@@ -194,6 +196,10 @@ def _config_problems(cfg):
     globs = got("drift.ignore_globs")
     if globs not in (..., None) and not (isinstance(globs, list) and all(isinstance(g, str) for g in globs)):
         out.append("drift.ignore_globs must be a list of strings")
+    for path in ("candidates.files", "candidates.marks"):
+        names = got(path)
+        if names is not ... and not (isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names)):
+            out.append(f"{path} must be a list of strings, none of them empty")
     return out
 
 
@@ -2493,6 +2499,16 @@ def _cmd_new(ctx, args):
     if args.area not in AREAS:
         raise FieldNotesError(f"--area must be one of {', '.join(AREAS)}")
     notes = load_notes(ctx)
+    if args.from_candidate:
+        if args.type == "patch":
+            raise FieldNotesError("a patch note needs its checks: make it without --from-candidate")
+        made = next((n for n in notes if str(n.get("source_hash")) == args.from_candidate), None)
+        if made:
+            print(made.path)
+            print("this paragraph is a note already; nothing was added", file=sys.stderr)
+            return EXIT_OK
+    elif args.summary:
+        raise FieldNotesError("--summary goes with --from-candidate; in an empty note write it into the file")
     same = [n for n in notes if n.id[11:] == slug]
     if same:
         print(f"a note with this slug exists: {same[0].path} — update it instead of adding a new one",
@@ -2506,16 +2522,19 @@ def _cmd_new(ctx, args):
         return EXIT_UNKNOWN
     today = ctx.today().isoformat()
     note_id = f"{today}-{slug}"
-    core = core_info(ctx)
-    template = ASSETS / ("patch-note-template.md" if args.type == "patch" else "note-template.md")
-    text = template.read_text(encoding="utf-8")
     title = " ".join(args.title.split())
-    text = text.replace('"{{title}}"', json.dumps(title, ensure_ascii=False))
-    values = {"id": note_id, "date": today, "type": args.type,
-              "area": args.area, "seen_on": display_version(core) if core.get("exists") else "",
-              "identity": core.get("short") or "", "title": title}
-    for key, value in values.items():
-        text = text.replace("{{" + key + "}}", value)
+    if args.from_candidate:
+        text = _note_of_candidate(ctx, args, note_id, title)
+    else:
+        core = core_info(ctx)
+        template = ASSETS / ("patch-note-template.md" if args.type == "patch" else "note-template.md")
+        text = template.read_text(encoding="utf-8")
+        text = text.replace('"{{title}}"', json.dumps(title, ensure_ascii=False))
+        values = {"id": note_id, "date": today, "type": args.type,
+                  "area": args.area, "seen_on": display_version(core) if core.get("exists") else "",
+                  "identity": core.get("short") or "", "title": title}
+        for key, value in values.items():
+            text = text.replace("{{" + key + "}}", value)
     path = ctx.notes_dir / f"{note_id}.md"
     try:
         with open(path, "x", encoding="utf-8", newline="\n") as fh:  # never replace an existing note
@@ -2528,8 +2547,190 @@ def _cmd_new(ctx, args):
         checks = ctx.notes_dir / f"{note_id}.checks.json"
         atomic_write(checks, (ASSETS / "patch-checks.example.json").read_text(encoding="utf-8"))
         print(checks)
-    print("next: fill it in, then `fieldnotes.py index` and `fieldnotes.py lint`", file=sys.stderr)
+    print("next: " + ("" if args.from_candidate else "fill it in, then ") + "`fieldnotes.py index` and "
+          "`fieldnotes.py lint`", file=sys.stderr)
     return EXIT_OK
+
+
+# -- candidates: pitfalls written down elsewhere -----------------------------
+#
+# The owner's other files (a hand-over log, a journal) name pitfalls in passing, under a mark. They are offered word for
+# word; what becomes a note and what is never offered again is the owner's choice, kept here by a hash of the text.
+
+_BLOCK_START = re.compile(r"^(?:\s|>)*(?:[-*+]|\d{1,3}[.)])\s|^\s*\|")  # a list item or a table row, quoted ones too
+_HEADING = re.compile(r"^(#{1,6})\s")
+_SENTENCE_END = re.compile(r"[.;!?…。][)\]»\"'*_`]*\s*$")
+LONG_PARAGRAPH = 4000
+
+
+def text_hash(text):
+    """Names a paragraph by its words: wrapping and indentation may change, and where it stands may too."""
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()[:12]
+
+
+def marked_paragraphs(text, marks):
+    """[(line number, text)] of the paragraphs that hold one of *marks*. A paragraph ends at an empty line, a heading or
+    the next list item. A marked heading brings its whole section: alone it says nothing. Of a paragraph longer than
+    LONG_PARAGRAPH (the running summary at the top of a log) only the marked lines are taken, each to the end of its
+    sentence: every edit elsewhere in it would bring the whole back as new."""
+    out, block, start, section = [], [], 0, 0
+
+    def close():
+        if sum(map(len, block)) <= LONG_PARAGRAPH:
+            parts = [(0, len(block))]
+        else:
+            parts, end = [], 0
+            for i, line in enumerate(block):
+                if i >= end and any(mark in line for mark in marks):
+                    end = next((j + 1 for j in range(i, len(block)) if _SENTENCE_END.search(block[j])), len(block))
+                    parts.append((i, end))
+        for first, end in parts:
+            found = textwrap.dedent("\n".join(block[first:end])).strip()
+            if any(mark in found for mark in marks):
+                out.append((start + first, found))
+        block.clear()
+
+    for number, line in enumerate(text.splitlines(), 1):
+        heading = _HEADING.match(line)
+        if section and not (heading and len(heading.group(1)) <= section):
+            block.append(line)
+            continue
+        if section or heading or not line.strip(" \t>") or _BLOCK_START.match(line):
+            close()
+            section = len(heading.group(1)) if heading and any(mark in line for mark in marks) else 0
+        if not block:
+            start = number
+        if line.strip():
+            block.append(line)
+    close()
+    return out
+
+
+def candidate_files(ctx):
+    """[(path, the name it is shown by)] of `candidates.files`; a relative path starts at the Hermes home."""
+    out = []
+    for name in (ctx.cfg.get("candidates") or {}).get("files") or []:
+        path = ctx.home / os.path.expanduser(name)  # an unknown ~user stays as it is
+        out.append((path, path.relative_to(ctx.home).as_posix() if path.is_relative_to(ctx.home) else path.name))
+    return out
+
+
+def _load_decisions(ctx):
+    """What was decided about the candidates: {"files": {path: when it was first read}, "known": the hashes of what stood
+    in them then, "rejected": hashes}. A damaged file is an error: to start anew would drop what waits unseen."""
+    path = ctx.store / ".candidates.json"
+    if not path.is_file():
+        return {"schema_version": SCHEMA_VERSION, "files": {}, "known": [], "rejected": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if not _is_dict(data, files=dict, known=list, rejected=list) or not {"files", "known", "rejected"} <= data.keys():
+        raise FieldNotesError(f"{path} is damaged. Restore it, or delete it to start anew: then everything that is marked "
+                              "in the files now counts as old and is not offered")
+    return data
+
+
+def _save_decisions(ctx, data):
+    atomic_write(ctx.store / ".candidates.json", json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+
+
+def find_candidates(ctx):
+    """(items, problems), the store lock held. An item: {"id", "file", "line", "text", "state"}; its state is `new`,
+    `recorded` (a note was made of it), `rejected`, `old` (it was there when its file was first read) or `secret` (no
+    text then). A file that is read for the first time has only old ones."""
+    decided = _load_decisions(ctx)
+    recorded = {str(note.get("source_hash")) for note in load_notes(ctx)}
+    marks = (ctx.cfg.get("candidates") or {}).get("marks") or DEFAULTS["candidates"]["marks"]
+    items, problems, changed = {}, [], False
+    for path, name in candidate_files(ctx):
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{name}: cannot be read ({type(exc).__name__}); see candidates.files")
+            continue
+        found = [(text_hash(part), line, part) for line, part in marked_paragraphs(text, marks)]
+        key = os.path.abspath(path)
+        if key not in decided["files"]:
+            decided["known"] = sorted({*decided["known"], *(h for h, _, _ in found)})
+            if ctx.read_only:
+                problems.append(f"{name}: not read before; run `candidates` without --read-only to start with it")
+            else:
+                decided["files"][key], changed = iso(now_utc()), True
+                problems.append(f"{name}: read for the first time. The {len(found)} marked paragraph(s) in it count as old; "
+                                "new ones are offered from now on")
+        for h, line, part in found:
+            state = ("recorded" if h in recorded else "rejected" if h in decided["rejected"]
+                     else "old" if h in decided["known"] else "new")
+            if any(pattern.search(part) for _, pattern in SECRET_PATTERNS):
+                part, state = None, "secret" if state == "new" else state
+            items.setdefault(h, {"id": h, "file": name, "line": line, "text": part, "state": state})
+    if changed:
+        _save_decisions(ctx, decided)
+    return list(items.values()), problems
+
+
+def count_candidates(ctx):
+    """How many new ones wait, for a caller that only reminds of them: a number, no text."""
+    require_store(ctx)
+    with store_lock(ctx) if not ctx.read_only else _nolock():
+        items, _ = find_candidates(ctx)
+    return {"schema_version": SCHEMA_VERSION, "candidates": sum(item["state"] == "new" for item in items)}
+
+
+def cmd_candidates(ctx, args):
+    if args.count:
+        print(json.dumps(count_candidates(ctx)))
+        return EXIT_OK
+    require_store(ctx)
+    if args.reject:
+        ctx.require_writable("reject candidates")
+    if not candidate_files(ctx):
+        raise FieldNotesError(f"no files to look in: name them in candidates.files of {ctx.config_path}")
+    with store_lock(ctx) if not ctx.read_only else _nolock():
+        items, problems = find_candidates(ctx)
+        if args.reject:
+            gone = set(args.reject) - {item["id"] for item in items}
+            if gone:
+                raise FieldNotesError(f"not in the files any more: {', '.join(sorted(gone))}. Nothing was rejected; "
+                                      "run `candidates` again")
+            decided = _load_decisions(ctx)
+            decided["rejected"] = sorted({*decided["rejected"], *args.reject})
+            _save_decisions(ctx, decided)
+            print(f"rejected: {len(set(args.reject))}; not offered again unless the text changes")
+            return EXIT_OK
+    shown = [item for item in items if args.all or item["state"] == "new"]
+    for item in items:
+        if item["state"] == "secret" and not args.all:
+            problems.append(f"{item['file']}:{item['line']}: looks like it holds a secret, so it is not shown")
+    if args.json:
+        out_json({"schema_version": SCHEMA_VERSION, "candidates": shown, "problems": problems})
+        return EXIT_OK
+    print(f"{len(shown)} paragraph(s)" + ("" if args.all else " wait for the owner's decision"))
+    for n, item in enumerate(shown, 1):
+        state = f" · {item['state']}" if args.all else ""
+        print(f"\n{n}. {item['id']} · {item['file']}:{item['line']}{state}\n{item['text'] or '(a secret, not shown)'}")
+    for line in problems:
+        print(f"candidates: {line}", file=sys.stderr)
+    return EXIT_OK
+
+
+def _note_of_candidate(ctx, args, note_id, title):
+    """The text of a note made of a paragraph, word for word. The paragraph is read anew: what the owner agreed to is
+    named by its words, and if they have changed since, this is not it."""
+    items, _ = find_candidates(ctx)
+    item = next((item for item in items if item["id"] == args.from_candidate), None)
+    if item is None:
+        raise FieldNotesError(f"{args.from_candidate} is not in the files any more: it was changed or removed. Run "
+                              "`candidates` again and ask the owner about the new text")
+    if item["text"] is None:
+        raise FieldNotesError(f"{item['file']}:{item['line']} looks like it holds a secret; mask it there first")
+    today = note_id[:10]
+    summary = " ".join((args.summary or title).split())
+    meta = {"schema_version": 1, "id": note_id, "title": title, "date": today, "updated": today, "type": args.type,
+            "area": args.area, "status": "needs-verification", "summary": summary, "tags": [], "upstream": "",
+            "source": item["file"], "source_hash": item["id"]}
+    return f"{dump_frontmatter(meta)}\n# {title}\n\n{item['text']}\n"
 
 
 def cmd_index(ctx, args):
@@ -2678,6 +2879,9 @@ def cmd_doctor(ctx, args):
             print("  " + line)
     if (report["memory"] or {}).get("problem"):
         print(f"\nmemory line: {report['memory']['problem']}")
+    for path, name in candidate_files(ctx):
+        if not path.is_file():
+            print(f"\ncandidates: {name} is not there; see candidates.files")
     code = patches_exit(results)
     if not core.get("exists"):
         print(f"\ndoctor: Hermes core not found at {ctx.hermes_root} — nothing was checked (--hermes-root)")
@@ -2981,7 +3185,15 @@ def build_parser():
     p.add_argument("--area", default="other", choices=AREAS)
     p.add_argument("--title", required=True)
     p.add_argument("--force", action="store_true", help="create even if similar notes exist")
+    p.add_argument("--from-candidate", metavar="ID", help="a paragraph of `candidates`, word for word, in place of the template")
+    p.add_argument("--summary", help="with --from-candidate: the line for the index (default: the title)")
     p.set_defaults(fn=cmd_new)
+    p = sub.add_parser("candidates", parents=[common], help="marked pitfalls of candidates.files that are no notes yet")
+    p = p.add_mutually_exclusive_group()
+    p.add_argument("--count", action="store_true", help="only how many wait, as one line of JSON")
+    p.add_argument("--all", action="store_true", help="the old, recorded and rejected ones too")
+    p.add_argument("--reject", nargs="+", metavar="ID", help="never offer these again")
+    sub.choices["candidates"].set_defaults(fn=cmd_candidates)
     sub.add_parser("index", parents=[common], help="regenerate INDEX.md").set_defaults(fn=cmd_index)
     sub.add_parser("lint", parents=[common], help="check notes and the index").set_defaults(fn=cmd_lint)
     p = sub.add_parser("search", parents=[common], help="search notes and known pitfalls")

@@ -18,6 +18,7 @@ lists (`[a, b]`). No nesting. Quote any value with `:`, `#` or leading digits: `
 | `seen_on` | no | Hermes version where it was observed |
 | `verified_identity` / `verified_at` | no | short git SHA (or identity) of the core where it was last re-checked, and when |
 | `tags`, `upstream`, `candidate_skill` | no | words for search, `[a, b]` or `a, b`; issue/PR URL; skill name if it may become one |
+| `source` / `source_hash` | no | the file a `candidates` paragraph came from, and its hash; written by `new --from-candidate` |
 | `patch_kind` | patch | `bugfix`, `customization`, `workaround` |
 | `patch_short` | patch | short label for lists and alerts, ~40 characters |
 | `patch_what` | no | what the patch does, in plain words for the owner; the dashboard shows it instead of `patch_short` |
